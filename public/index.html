@@ -1354,9 +1354,11 @@ function renderProjectSelect() {
   const p = PROJ.list.find(x=>x.id===PROJ.active);
   const sel2 = document.getElementById('project-select'); sel2.title = p ? 'Every run and dev plan is saved to this project (cleaned text only).' : 'Optional: group your work by project.';
 }
+function clearView() { pvClose(); document.getElementById('output-wrap').classList.remove('show'); currentOutput = null; lastSource = ''; }
 function onProjectChange() {
   const v = document.getElementById('project-select').value;
   if (v === '__new') { projNewOpen(); document.getElementById('project-select').value = PROJ.active || ''; return; }
+  clearView();
   PROJ.active = v; try { localStorage.setItem('cp_project', v); } catch(e) {}
   renderProjectSelect(); if (v) openProject(v); else { PROJ.items = []; renderProjectItems(); renderHistory(); }
 }
@@ -1376,7 +1378,7 @@ function projNewClose() { document.getElementById('projnew').classList.remove('o
 async function projCreate() {
   const name = document.getElementById('projnew-name').value.trim(); if (!name) { toast('Give the project a name'); return; }
   try { const p = await PStore.create(name, document.getElementById('projnew-client').value); PROJ.list.unshift(p); PROJ.active = p.id; try{localStorage.setItem('cp_project',p.id);}catch(e){}
-    projNewClose(); renderProjectSelect(); await openProject(p.id); toast('Project created'); } catch(e) { toast(e.message, 7000); }
+    clearView(); projNewClose(); renderProjectSelect(); await openProject(p.id); toast('Project created'); } catch(e) { toast(e.message, 7000); }
 }
 async function projRename() {
   const p = PROJ.list.find(x=>x.id===PROJ.active); if (!p) return; const n = prompt('Project name', p.name); if (!n || !n.trim()) return;
@@ -1384,7 +1386,7 @@ async function projRename() {
 }
 async function projDelete() {
   const p = PROJ.list.find(x=>x.id===PROJ.active); if (!p || !confirm('Delete "' + p.name + '" and everything saved in it?')) return;
-  try { await PStore.remove(p.id); PROJ.list = PROJ.list.filter(x=>x.id!==p.id); PROJ.active=''; PROJ.items=[]; try{localStorage.setItem('cp_project','');}catch(e){} renderProjectSelect(); renderProjectItems(); renderHistory(); toast('Project deleted'); } catch(e) { toast(e.message, 7000); }
+  try { await PStore.remove(p.id); PROJ.list = PROJ.list.filter(x=>x.id!==p.id); PROJ.active=''; PROJ.items=[]; clearView(); try{localStorage.setItem('cp_project','');}catch(e){} renderProjectSelect(); renderProjectItems(); renderHistory(); toast('Project deleted'); } catch(e) { toast(e.message, 7000); }
 }
 async function projectLinkClient() {
   const p = PROJ.list.find(x=>x.id===PROJ.active); if (!p) return; const cid = document.getElementById('vault-select').value;

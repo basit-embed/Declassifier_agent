@@ -350,6 +350,15 @@
   .plan-secs .chip[disabled]{opacity:.4;cursor:not-allowed}
   .plan-cur{margin-top:10px;font-size:12.5px;color:var(--text2);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .plan-cur select{background:var(--surface);color:var(--text);border:1px solid var(--border2);border-radius:8px;padding:5px 8px;font-family:var(--sans);font-size:12.5px}
+
+  .plan-doc h1.pt{font-size:20px;margin:0 0 12px;padding-bottom:10px;border-bottom:2px solid var(--accent)}
+  .plan-doc .psh{font-weight:600;margin:12px 0 4px}
+  .ptw{overflow-x:auto;margin:6px 0 12px}
+  .pt-table{width:100%;border-collapse:collapse;font-size:13px}
+  .pt-table th{background:#1f3a6e;color:#fff;text-align:left;padding:7px 10px;font-weight:600}
+  .pt-table td{padding:7px 10px;border:1px solid var(--border2);vertical-align:top}
+  .pt-table tr:nth-child(even) td{background:rgba(255,255,255,.025)}
+  .pt-table tr.tot td{font-weight:700;background:rgba(79,142,247,.12)}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -513,7 +522,7 @@
           </div>
           <div class="plan-out" id="plan-out">
             <div class="plan-doc" id="plan-doc"></div>
-            <div class="plan-actions"><button class="action-btn copy-primary" id="plan-copy" onclick="planCopy()">Copy</button><button class="action-btn" onclick="planExport(downloadTxt)">.txt</button><button class="action-btn" onclick="planExport(downloadPdf)">PDF</button><button class="action-btn" onclick="planExport(downloadWord)">Word</button><button class="action-btn" onclick="runPlan()">Regenerate</button></div>
+            <div class="plan-actions"><button class="action-btn copy-primary" id="plan-copy" onclick="planCopy()">Copy</button><button class="action-btn" onclick="planExport('txt')">.txt</button><button class="action-btn" onclick="planExport('pdf')">PDF</button><button class="action-btn" onclick="planExport('word')">Word</button><button class="action-btn" onclick="runPlan()">Regenerate</button></div>
             <div class="rv-note" id="plan-note"></div>
           </div>
         </div>
@@ -1312,12 +1321,12 @@ function renderProjectItems() {
 }
 function pvOpen(id) { const x = PROJ.items.find(i=>i.id===id); if (!x) return; PROJ.viewing = x;
   document.getElementById('pv-title').textContent = x.title || 'Untitled';
-  const t = document.getElementById('pv-text'); if (x.kind==='plan') t.innerHTML = planHtml(x.content); else t.textContent = x.content;
+  const t = document.getElementById('pv-text'); const po = x.kind==='plan' ? parsePlanContent(x.content) : null; if (po) t.innerHTML = planDocHtml(po); else if (x.kind==='plan') t.innerHTML = planHtml(x.content); else t.textContent = x.content;
   t.style.whiteSpace = x.kind==='plan' ? 'normal' : 'pre-wrap'; t.classList.toggle('plan-doc', x.kind==='plan');
   document.getElementById('pv').style.display='block'; document.getElementById('pv').scrollIntoView({behavior:'smooth',block:'nearest'}); }
 function pvClose() { document.getElementById('pv').style.display='none'; PROJ.viewing=null; }
-function pvCopy() { if (!PROJ.viewing) return; navigator.clipboard.writeText(PROJ.viewing.content.replace(/^##\s+/gm,'')).then(()=>{ toast('Copied'); }, ()=>toast('Select the text and copy it')); }
-function pvExport(fn) { const x = PROJ.viewing; if (!x) return; const prev=currentOutput; currentOutput={ clean_message:x.content, _mode:x.kind==='plan'?'plan':(x.kind==='brief'?'brief':'msg') }; try { fn(); } finally { currentOutput=prev; } }
+function pvCopy() { if (!PROJ.viewing) return; const po = parsePlanContent(PROJ.viewing.content); navigator.clipboard.writeText(po ? planToText(po) : PROJ.viewing.content.replace(/^##\s+/gm,'')).then(()=>{ toast('Copied'); }, ()=>toast('Select the text and copy it')); }
+function pvExport(fn) { const x = PROJ.viewing; if (!x) return; const po = x.kind==='plan' ? parsePlanContent(x.content) : null; if (po) { (fn===downloadPdf ? planDownloadPdf : fn===downloadWord ? planDownloadWord : planDownloadTxt)(po); return; } const prev=currentOutput; currentOutput={ clean_message:x.content, _mode:x.kind==='plan'?'plan':(x.kind==='brief'?'brief':'msg') }; try { fn(); } finally { currentOutput=prev; } }
 async function pvDelete() { const x = PROJ.viewing; if (!x || !confirm('Delete this saved item?')) return;
   try { await PStore.del(PROJ.active, x.id); PROJ.items = PROJ.items.filter(i=>i.id!==x.id); pvClose(); renderProjectItems(); } catch(e) { toast(e.message, 7000); } }
 
@@ -1395,6 +1404,62 @@ function renderPlanSecs() {
   document.getElementById('plan-cur').style.display = (planSecs.has('costing') && !team) ? 'flex' : 'none';
 }
 function togglePlanSec(k) { if (planSecs.has(k)) planSecs.delete(k); else planSecs.add(k); renderPlanSecs(); }
+
+// ── DEV PLAN DOCUMENT (structured: overview first, sections in fixed order, real tables) ──
+let planObj = null;
+function parsePlanContent(c) { if (typeof c === 'string' && c.trim().startsWith('{')) { try { const o = JSON.parse(c); if (o && Array.isArray(o.sections)) return o; } catch(e) {} } return null; }
+function planNumbered(p) { const out = []; let n = 1; if (p.overview && p.overview.length) out.push({ n: n++, heading: 'Overview', paragraphs: p.overview, bullets: [], table: null, blocks: [] }); p.sections.forEach(s=>out.push({ n: n++, ...s })); return out; }
+function planDocHtml(p) {
+  let out = `<h1 class="pt">${escHtml(p.title)}</h1>`;
+  planNumbered(p).forEach(s=>{
+    out += `<div class="ph">${s.n}. ${escHtml(s.heading)}</div>`;
+    s.paragraphs.forEach(t=>out += `<p>${escHtml(t)}</p>`);
+    if (s.bullets.length) out += '<ul>' + s.bullets.map(t=>`<li>${escHtml(t)}</li>`).join('') + '</ul>';
+    if (s.table) out += `<div class="ptw"><table class="pt-table"><thead><tr>${s.table.columns.map(c=>`<th>${escHtml(c)}</th>`).join('')}</tr></thead><tbody>${s.table.rows.map(r=>`<tr${/^total/i.test(r[0]||'')?' class="tot"':''}>${r.map(c=>`<td>${escHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    s.blocks.forEach(b=>{ if (b.heading) out += `<div class="psh">${escHtml(b.heading)}</div>`; b.paragraphs.forEach(t=>out += `<p>${escHtml(t)}</p>`); if (b.bullets.length) out += '<ul>' + b.bullets.map(t=>`<li>${escHtml(t)}</li>`).join('') + '</ul>'; });
+  });
+  return out;
+}
+function planToText(p) {
+  const L = [p.title, '']; planNumbered(p).forEach(s=>{ L.push(s.n + '. ' + s.heading); s.paragraphs.forEach(t=>L.push(t)); s.bullets.forEach(t=>L.push('- ' + t));
+    if (s.table) { L.push(s.table.columns.join(' | ')); s.table.rows.forEach(r=>L.push(r.join(' | '))); }
+    s.blocks.forEach(b=>{ if (b.heading) L.push(b.heading); b.paragraphs.forEach(t=>L.push(t)); b.bullets.forEach(t=>L.push('- ' + t)); }); L.push(''); });
+  return L.join('\n').trim();
+}
+const planStem = p => 'dev-plan-' + new Date().toISOString().slice(0,10);
+function planDownloadTxt(p) { saveBlob(planToText(p), 'text/plain', planStem(p) + '.txt'); }
+function planDownloadWord(p) {
+  let b = `<h1>${escHtml(p.title)}</h1>`;
+  planNumbered(p).forEach(s=>{
+    b += `<h2>${s.n}. ${escHtml(s.heading)}</h2>`; s.paragraphs.forEach(t=>b+=`<p>${escHtml(t)}</p>`);
+    if (s.bullets.length) b += '<ul>' + s.bullets.map(t=>`<li>${escHtml(t)}</li>`).join('') + '</ul>';
+    if (s.table) b += `<table><thead><tr>${s.table.columns.map(c=>`<th>${escHtml(c)}</th>`).join('')}</tr></thead><tbody>${s.table.rows.map(r=>`<tr>${r.map(c=>`<td>${escHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table><p></p>`;
+    s.blocks.forEach(k=>{ if (k.heading) b += `<h3>${escHtml(k.heading)}</h3>`; k.paragraphs.forEach(t=>b+=`<p>${escHtml(t)}</p>`); if (k.bullets.length) b += '<ul>' + k.bullets.map(t=>`<li>${escHtml(t)}</li>`).join('') + '</ul>'; });
+  });
+  const page = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Development plan</title><' + 'style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;line-height:1.45;color:#111}h1{font-size:20pt;color:#1f3a6e;border-bottom:2px solid #4f8ef7;padding-bottom:6pt}h2{font-size:14pt;color:#1f3a6e;margin:18pt 0 6pt}h3{font-size:11.5pt;margin:10pt 0 4pt}p{margin:0 0 7pt}ul{margin:0 0 8pt 18pt}table{border-collapse:collapse;width:100%;margin:6pt 0}th{background:#1f3a6e;color:#fff;text-align:left;padding:5pt 7pt;border:1px solid #1f3a6e;font-size:10pt}td{border:1px solid #c5ccd8;padding:5pt 7pt;vertical-align:top;font-size:10pt}' + '</style></head><body>' + b + '</body></html>';
+  saveBlob(page, 'application/msword', planStem(p) + '.doc'); toast('Word file downloaded');
+}
+async function planDownloadPdf(p) {
+  if (typeof window.jspdf === 'undefined') { toast('PDF library is still loading, try again in a moment'); return; }
+  try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'); } catch(e) { toast('Could not load the table builder. Check your connection.'); return; }
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit:'mm', format:'a4' }); const M = 18, W = 210 - M*2, LH = 5.4; let y = 24;
+  const ensure = h => { if (y + h > 280) { doc.addPage(); y = 20; } };
+  const para = (t, ind) => { doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(40,40,40); doc.splitTextToSize(t, W - (ind||0)).forEach(l=>{ ensure(LH); doc.text(l, M + (ind||0), y); y += LH; }); y += 1.5; };
+  const bullet = t => { doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(40,40,40); doc.splitTextToSize(t, W - 6).forEach((l,i)=>{ ensure(LH); if (!i) doc.text('•', M + 1, y); doc.text(l, M + 6, y); y += LH; }); };
+  doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor(31,58,110);
+  doc.splitTextToSize(p.title, W).forEach(l=>{ doc.text(l, M, y); y += 9; });
+  doc.setDrawColor(79,142,247); doc.setLineWidth(0.8); doc.line(M, y, M + W, y); y += 9;
+  planNumbered(p).forEach(s=>{
+    ensure(24); y += 3; doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.setTextColor(31,58,110); doc.text(s.n + '. ' + s.heading, M, y); y += 7;
+    s.paragraphs.forEach(t=>para(t)); if (s.bullets.length) { s.bullets.forEach(bullet); y += 2; }
+    if (s.table) { doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [s.table.columns], body: s.table.rows, styles: { font:'helvetica', fontSize: 9, cellPadding: 2.2, valign:'top', textColor:[40,40,40], lineColor:[197,204,216], lineWidth:0.2 }, headStyles: { fillColor:[31,58,110], textColor:255, fontStyle:'bold' }, alternateRowStyles: { fillColor:[243,246,251] }, rowPageBreak:'avoid', didParseCell: d=>{ if (d.section==='body' && /^total/i.test(String(d.row.raw[0]||''))) { d.cell.styles.fontStyle='bold'; d.cell.styles.fillColor=[225,232,246]; } } }); y = doc.lastAutoTable.finalY + 6; }
+    s.blocks.forEach(k=>{ if (k.heading) { ensure(14); y += 1; doc.setFont('helvetica','bold'); doc.setFontSize(11.5); doc.setTextColor(25,25,25); doc.splitTextToSize(k.heading, W).forEach(l=>{ ensure(LH); doc.text(l, M, y); y += 6; }); }
+      k.paragraphs.forEach(t=>para(t)); k.bullets.forEach(bullet); y += 2; });
+  });
+  const n = doc.getNumberOfPages(); for (let i=1;i<=n;i++) { doc.setPage(i); doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(140,140,140); doc.text('Page ' + i + ' of ' + n, 210 - M, 290, { align:'right' }); }
+  doc.save(planStem(p) + '.pdf'); toast('PDF downloaded');
+}
+
 function planPick(k, btn) { planOpt[k]=btn.dataset.v; btn.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b===btn));
   if (k==='aud') { if (planOpt.aud==='client') planSecs.add('costing'); }
   if (k==='persona' && planOpt.persona==='hardware') { planSecs.add('components'); planSecs.add('certification'); }
@@ -1409,28 +1474,28 @@ function planHtml(t) {
 }
 async function runPlan() {
   if (!lastSource) { toast('The original message is not available. Paste it again and run Declassify first.', 6000); return; }
-  const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan… up to a minute';
+  const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan… up to 2 minutes';
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
     custom: document.getElementById('custom-rules').value.trim(), context: document.getElementById('team-context').value.trim(),
     sections: [...planSecs], currency: document.getElementById('plan-currency').value,
     clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
   try {
-    let timer; const timeout = new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('TIMEOUT')),170000); });
+    let timer; const timeout = new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('TIMEOUT')),195000); });
     const res = await Promise.race([timeout, api('/api/declassify', { method:'POST', headers:jsonHdr, body:JSON.stringify(payload) })]); clearTimeout(timer);
     const raw = await res.text(); let data; try { data = JSON.parse(raw); } catch(e) { toast('The server sent back a web page instead of data. It may be starting up, so try again in a minute.', 9000); return; }
     if (res.status === 401) { sessionExpired(); return; }
     if (data.error || !res.ok) { const m=data.error&&(data.error.message||data.error); toast(m||('Server error ('+res.status+')'), 9000); return; }
-    planText = data.result.clean_message || '';
-    document.getElementById('plan-doc').innerHTML = planHtml(planText);
+    planText = data.result.clean_message || ''; planObj = data.result.plan || null;
+    document.getElementById('plan-doc').innerHTML = planObj ? planDocHtml(planObj) : planHtml(planText);
     document.getElementById('plan-note').textContent = (planOpt.aud==='team' ? 'Team version: client name, company, prices and contact details are removed. ' : (planSecs.has('costing') ? 'Client version: costing is an estimate. Confirm it before you send. ' : 'Client version. ')) + 'This is a draft. Check timelines before you send it.';
     document.getElementById('plan-out').classList.add('show');
-    saveToProject('plan', 'Dev plan · ' + (planOpt.persona==='hardware'?'Hardware':'Software') + ' · ' + (planOpt.aud==='team'?'team version':'client version'), planText, { persona: planOpt.persona, audience: planOpt.aud });
+    { const js = planObj ? JSON.stringify(planObj) : ''; saveToProject('plan', (planObj && planObj.title ? planObj.title : 'Dev plan') + ' · ' + (planOpt.aud==='team'?'team':'client'), js && js.length <= 38000 ? js : planText, { persona: planOpt.persona, audience: planOpt.aud }); }
   } catch(err) { toast(err.message==='TIMEOUT' ? 'Timed out. Please try again.' : 'Error: '+err.message); }
   finally { btn.disabled=false; lab.textContent='Generate dev plan'; }
 }
-function planCopy() { navigator.clipboard.writeText(planText.replace(/^##\s+/gm,'')).then(()=>{ const b=document.getElementById('plan-copy'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',2000); toast('Copied'); }, ()=>toast('Select the text and copy it')); }
-function planExport(fn) { if (!planText) return; const prev=currentOutput; currentOutput={ clean_message:planText, _mode:'plan' }; try { fn(); } finally { currentOutput=prev; } }
+function planCopy() { navigator.clipboard.writeText(planObj ? planToText(planObj) : planText.replace(/^##\s+/gm,'')).then(()=>{ const b=document.getElementById('plan-copy'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',2000); toast('Copied'); }, ()=>toast('Select the text and copy it')); }
+function planExport(kind) { if (!planText) return; if (planObj) { ({ txt: planDownloadTxt, pdf: planDownloadPdf, word: planDownloadWord })[kind](planObj); return; } const fn = { txt: downloadTxt, pdf: downloadPdf, word: downloadWord }[kind]; const prev=currentOutput; currentOutput={ clean_message:planText, _mode:'plan' }; try { fn(); } finally { currentOutput=prev; } }
 
 // ── REVIEW (F) ──
 let rv = { items: [], keep: new Set(), extra: [], dirty: false };
@@ -1646,5 +1711,3 @@ initAuth();
 </script>
 </body>
 </html>
-
-

@@ -244,32 +244,89 @@ const PLAN_SECTIONS = {
 };
 const PLAN_DEFAULTS = ['objectives', 'scope', 'phases', 'timeline', 'team', 'risks', 'assumptions'];
 const CURRENCIES = ['USD', 'AED', 'PKR', 'EUR', 'GBP', 'INR'];
+const PLAN_ORDER = ['objectives', 'scope', 'phases', 'timeline', 'team', 'costing', 'components', 'certification', 'risks', 'assumptions'];
+const PLAN_HINTS = {
+  objectives: 'bullets: 3 to 6 objectives. Optionally a table with columns ["Objective","How success is measured"].',
+  scope: 'blocks: one "In scope" block and one "Out of scope" block, each with bullets; then a table of deliverables with columns ["Deliverable","Description"].',
+  phases: 'table with columns ["Phase","Weeks","Goal","Exit criteria"] giving one row per phase; and one block per phase (heading "Phase N: name (Weeks x-y)") with at most 6 short bullets of key activities.',
+  timeline: 'table with columns ["Milestone","Target week","Depends on"] and one short paragraph about overlaps and critical path.',
+  team: 'table with columns ["Role","People","Involvement","Responsibilities"].',
+  costing: 'table with columns ["Item or phase","Estimated cost range","Notes"], a final "Total" row, then a block "Not included" with bullets and one paragraph saying this is an estimate to be confirmed.',
+  components: 'table with columns ["Component","Why it matters","Lead time","Sourcing risk"].',
+  certification: 'table with columns ["Standard or test","Purpose","When"].',
+  risks: 'table with columns ["Risk","Impact","How to reduce it"].',
+  assumptions: 'blocks: "Assumptions" (bullets) and "Open questions" (bullets).',
+};
 function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency }) {
   const team = audience === 'team';
-  const keys = (sections || []).filter(k => PLAN_SECTIONS[k] && (persona === 'hardware' || !['components', 'certification'].includes(k)) && !(team && k === 'costing'));
-  const use = keys.length ? keys : PLAN_DEFAULTS;
-  const costing = use.includes('costing') && !team;
-  const list = use.map(k => `- "## ${PLAN_SECTIONS[k][0]}": ${k === 'costing' ? 'see COSTING below' : PLAN_SECTIONS[k][1]}`).join('\n');
+  const want = (sections || []).filter(k => PLAN_SECTIONS[k] && (persona === 'hardware' || !['components', 'certification'].includes(k)) && !(team && k === 'costing'));
+  const use = PLAN_ORDER.filter(k => (want.length ? want : PLAN_DEFAULTS).includes(k));
+  const costing = use.includes('costing');
+  const list = use.map(k => `- key "${k}", heading "${PLAN_SECTIONS[k][0]}": ${PLAN_HINTS[k]}`).join('\n');
   const costRule = costing
-    ? `COSTING: Give an indicative cost estimate in ${currency}, as a range per phase and a total range, built from the effort in your plan and typical market rates for this kind of work${persona === 'hardware' ? ' (include engineering, prototyping builds, components, testing and certification where relevant, and tooling or first production run if in scope)' : ''}. If the requirements state a budget, say whether the plan fits it and where it would be tight, and do not exceed it without saying so. List what is NOT included. Label it clearly as an estimate to be confirmed, not a fixed quote.`
+    ? `COSTING: give an indicative cost estimate in ${currency}, as ranges per phase or item and a total range, built from the effort in your plan and typical market rates${persona === 'hardware' ? ' (engineering, prototype builds, components, testing and certification, tooling or first production run if in scope)' : ''}. If the requirements state a budget, say in a paragraph whether the plan fits it and where it is tight, and do not exceed it without saying so. Never present it as a fixed quote.`
     : 'Do not give any prices, costs, rates, budgets or money amounts anywhere, and do not repeat any budget mentioned in the requirements. Effort and timeline only as ranges in weeks or person-days.';
   return `${PLAN_PERSONA[persona] || PLAN_PERSONA.software}
-Write a development plan for the project described in the requirements below.
-STYLE: plain, human and practical, as an experienced person would write it for a colleague. No hype, no filler, no AI-sounding phrases. Short paragraphs and simple bullet points.
-INCLUDE ONLY these sections, in this order, and nothing else:
+Write a professional development plan document for the project described in the requirements below.
+STYLE: plain, human and practical, as an experienced person writes for a colleague. No hype, no filler, no AI-sounding phrases. Keep every table cell to one short sentence or a few words. Keep the whole document focused and not padded.
+The document has a project overview first, then ONLY these sections:
 ${list}
 ${costRule}
-Do not invent facts the requirements do not state; put gaps under open questions when that section is included.
-${team ? 'AUDIENCE: the internal or outsourced delivery team. They must not learn who the client is. Never use the client name, company name, product or brand names, contact details, locations or any identifying detail; refer to "the client". Generalise anything that could identify them.' : 'AUDIENCE: the client. Address them directly and keep a confident, professional tone. You may use their project details.'}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso: ' + custom : ''}
+Do not invent facts the requirements do not state; put gaps under open questions if that section is included.
+${team ? 'AUDIENCE: the internal or outsourced delivery team. They must not learn who the client is. Never use the client name, company name, product or brand names, contact details, locations or any identifying detail; refer to "the client". Generalise anything that could identify them. Describe the product in generic terms.' : 'AUDIENCE: the client. Address them directly where natural and keep a confident, professional tone. You may use their project details.'}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso: ' + custom : ''}
 ${context ? 'Extra instructions: ' + context : ''}
-FORMAT: plain text only. Start each section with a line beginning "## " followed by the section name exactly as given above. Use "- " for bullets. For costing you may use lines like "- Phase name: 4,000 to 6,000 ${currency}". No other markdown, no bold, no tables.
+
+Return ONLY this JSON (no markdown, no comments):
+{
+  "title": "Development Plan: short descriptive project name",
+  "overview": ["2 to 4 short paragraphs: what the product or project is, who it is for, what problem it solves and the overall approach"],
+  "sections": [
+    { "key": "one of the keys above", "paragraphs": ["optional intro or notes"], "bullets": ["optional"], "table": { "columns": ["..."], "rows": [["..."]] } or null, "blocks": [ { "heading": "...", "paragraphs": ["..."], "bullets": ["..."] } ] }
+  ]
+}
+Use plain text in every string (no markdown, no asterisks). Omit empty fields or use empty arrays. Table rows must have exactly as many cells as columns.
 
 Requirements:
 """
 ${text}
-"""
+"""`;
+}
 
-Return ONLY this JSON (no markdown): { "clean_message": "the full plan as plain text" }`;
+const pStr = (v, n = 600) => String(v == null ? '' : v).replace(/\*\*|__/g, '').trim().slice(0, n);
+const pArr = (v, n = 20, m = 600) => (Array.isArray(v) ? v : []).map(x => pStr(x, m)).filter(Boolean).slice(0, n);
+function normalisePlan(o, allowed) {
+  const sections = [];
+  for (const k of PLAN_ORDER) {
+    if (!allowed.includes(k)) continue;
+    const src = (Array.isArray(o.sections) ? o.sections : []).find(x => x && x.key === k);
+    if (!src) continue;
+    let table = null;
+    if (src.table && Array.isArray(src.table.columns) && Array.isArray(src.table.rows)) {
+      const columns = pArr(src.table.columns, 8, 60);
+      const rows = src.table.rows.filter(Array.isArray).slice(0, 40).map(r => columns.map((_, i) => pStr(r[i], 400)));
+      if (columns.length && rows.length) table = { columns, rows };
+    }
+    const blocks = (Array.isArray(src.blocks) ? src.blocks : []).slice(0, 14).map(bk => ({ heading: pStr(bk && bk.heading, 140), paragraphs: pArr(bk && bk.paragraphs, 6), bullets: pArr(bk && bk.bullets, 12, 400) })).filter(bk => bk.heading || bk.paragraphs.length || bk.bullets.length);
+    sections.push({ key: k, heading: PLAN_SECTIONS[k][0], paragraphs: pArr(src.paragraphs, 6), bullets: pArr(src.bullets, 14, 400), table, blocks });
+  }
+  return { title: pStr(o.title, 160) || 'Development Plan', overview: pArr(o.overview, 5, 900), sections };
+}
+function planText(p) {
+  const out = [p.title, ''];
+  if (p.overview.length) out.push('Overview', ...p.overview, '');
+  for (const s of p.sections) {
+    out.push(s.heading); s.paragraphs.forEach(x => out.push(x)); s.bullets.forEach(x => out.push('- ' + x));
+    if (s.table) { out.push(s.table.columns.join(' | ')); s.table.rows.forEach(r => out.push(r.join(' | '))); }
+    s.blocks.forEach(bk => { if (bk.heading) out.push(bk.heading); bk.paragraphs.forEach(x => out.push(x)); bk.bullets.forEach(x => out.push('- ' + x)); });
+    out.push('');
+  }
+  return out.join('\n').trim();
+}
+function scrubPlan(p, terms) {
+  const hit = new Set();
+  const fix = str => { let t = str; for (const term of [...terms].sort((a, b) => b.length - a.length)) { const re = new RegExp('(?<![\\p{L}\\p{N}])' + escRe(term).replace(/\s+/g, '\\s+') + "(?:['’]s?)?(?![\\p{L}\\p{N}])", 'giu'); if (re.test(t)) { hit.add(term); re.lastIndex = 0; t = t.replace(re, 'the client'); } } return t; };
+  const walk = v => Array.isArray(v) ? v.map(walk) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : typeof v === 'string' ? fix(v) : v;
+  return { plan: walk(p), hit: [...hit] };
 }
 
 function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency }) {
@@ -361,12 +418,12 @@ function scrubTerms(result, terms) {
   return hit;
 }
 
-async function callClaude(content) {
+async function callClaude(content, opts = {}) {
   return fetch(API_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, system: SYSTEM, messages: [{ role: 'user', content }] }),
-    signal: AbortSignal.timeout(150000),
+    body: JSON.stringify({ model: MODEL, max_tokens: opts.maxTokens || MAX_TOKENS, system: SYSTEM, messages: [{ role: 'user', content }] }),
+    signal: AbortSignal.timeout(opts.timeout || 150000),
   });
 }
 
@@ -641,7 +698,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     : [{ type: 'text', text: prompt }];
 
   try {
-    const r = await callClaude(content);
+    const r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
       console.error('Anthropic error', r.status, JSON.stringify(data));
@@ -656,8 +713,18 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
       console.error('Unreadable AI reply:', raw.slice(0, 300));
       return fail(res, 502, 'The AI reply could not be read. Please try again.');
     }
-    const result = normalise(parsed);
-    const fixed = (mode === 'plan' && b.audience === 'client') ? [] : scrubTerms(result, terms);
+    let result, fixed = [];
+    if (mode === 'plan') {
+      const team = b.audience !== 'client';
+      const allowed = (Array.isArray(b.sections) && b.sections.length ? b.sections : PLAN_DEFAULTS).filter(k => PLAN_SECTIONS[k] && !(team && k === 'costing'));
+      let plan = normalisePlan(parsed, allowed);
+      if (!plan.overview.length && !plan.sections.length) return fail(res, 502, 'The plan could not be read. Please try again.');
+      if (team) { const sp = scrubPlan(plan, terms); plan = sp.plan; fixed = sp.hit; }
+      result = { plan, clean_message: planText(plan) };
+    } else {
+      result = normalise(parsed);
+      fixed = scrubTerms(result, terms);
+    }
     if (fixed.length) result.leaks_fixed = fixed;
     if (SB_ON && teamForLog) {
       sb('/rest/v1/activity', req.token, { method: 'POST', prefer: 'return=minimal', body: { team_id: teamForLog.id, user_id: req.user, email: req.email, mode, client_label: clientLabel || null, redacted: Array.isArray(result.redacted_items) ? result.redacted_items.length : null } })
@@ -688,4 +755,3 @@ app.listen(PORT, () => {
   if (!SB_ON && USERS.size === 0) console.warn('WARNING: neither Supabase nor APP_USERS is set, so nobody can sign in');
   if (SB_ON) console.log('Sign-in: Supabase accounts');
 });
-

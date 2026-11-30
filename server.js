@@ -697,28 +697,76 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];
 
+  const streaming = mode === 'plan' && b.stream === true;
+  let started = false;
+  const bail = (status, msg) => {
+    if (!started) return fail(res, status, msg);
+    try { res.write(JSON.stringify({ error: msg }) + '\n'); } catch (e) {} return res.end();
+  };
+  const ac = new AbortController();
+  let gone = false;
+  res.on('close', () => { if (!res.writableEnded) { gone = true; ac.abort(); } });
   try {
-    const r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      console.error('Anthropic error', r.status, JSON.stringify(data));
-      if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');
-      const why = (data && data.error && data.error.message) || 'unknown error';
-      return fail(res, 502, `AI service error (${r.status}): ${why}`);
+    let raw = '', stop = '';
+    if (streaming) {
+      const timer = setTimeout(() => ac.abort(), 175000);
+      let r;
+      try {
+        r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+          body: JSON.stringify({ model: MODEL, max_tokens: 14000, system: SYSTEM, stream: true, messages: [{ role: 'user', content }] }), signal: ac.signal });
+        if (!r.ok) {
+          const data = await r.json().catch(() => ({}));
+          console.error('Anthropic error', r.status, JSON.stringify(data));
+          if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');
+          return fail(res, 502, `AI service error (${r.status}): ${(data && data.error && data.error.message) || 'unknown error'}`);
+        }
+        res.status(200).setHeader('Content-Type', 'application/x-ndjson'); res.setHeader('X-Accel-Buffering', 'no'); res.flushHeaders && res.flushHeaders(); started = true;
+        const dec = new TextDecoder(); let buf = '', seen = [], lastSent = 0;
+        for await (const chunk of r.body) {
+          buf += dec.decode(chunk, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+            if (!line.startsWith('data:')) continue;
+            let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+            if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') raw += ev.delta.text || '';
+            else if (ev.type === 'message_delta' && ev.delta && ev.delta.stop_reason) stop = ev.delta.stop_reason;
+            else if (ev.type === 'error') throw new Error((ev.error && ev.error.message) || 'stream error');
+          }
+          const keys = []; const rx = /"key"\s*:\s*"([a-z_]+)"/g; let m; while ((m = rx.exec(raw))) keys.push(m[1]);
+          const hasSections = /"sections"\s*:/.test(raw);
+          if (keys.length !== seen.length || Date.now() - lastSent > 1500) {
+            seen = keys; lastSent = Date.now();
+            // overview is finished once the sections array starts; a section is finished once the next one starts
+            res.write(JSON.stringify({ p: { chars: raw.length, overview: hasSections, done: keys.slice(0, -1), cur: keys[keys.length - 1] || '' } }) + '\n');
+          }
+        }
+      } finally { clearTimeout(timer); }
+    } else {
+      const r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        console.error('Anthropic error', r.status, JSON.stringify(data));
+        if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');
+        const why = (data && data.error && data.error.message) || 'unknown error';
+        return fail(res, 502, `AI service error (${r.status}): ${why}`);
+      }
+      stop = data.stop_reason;
+      raw = (data.content || []).map(c => c.text || '').join('');
     }
-    if (data.stop_reason === 'max_tokens') return fail(res, 502, 'The reply was cut off because the input is very long. Try a shorter text or split the file in two.');
-    const raw = (data.content || []).map(c => c.text || '').join('');
+    if (gone) return;
+    if (stop === 'max_tokens') return bail(502, 'The reply was cut off because the input is very long. Try a shorter text or split the file in two.');
     const parsed = parseModelJson(raw);
     if (!parsed || typeof parsed !== 'object') {
       console.error('Unreadable AI reply:', raw.slice(0, 300));
-      return fail(res, 502, 'The AI reply could not be read. Please try again.');
+      return bail(502, 'The AI reply could not be read. Please try again.');
     }
     let result, fixed = [];
     if (mode === 'plan') {
       const team = b.audience !== 'client';
       const allowed = (Array.isArray(b.sections) && b.sections.length ? b.sections : PLAN_DEFAULTS).filter(k => PLAN_SECTIONS[k] && !(team && k === 'costing'));
       let plan = normalisePlan(parsed, allowed);
-      if (!plan.overview.length && !plan.sections.length) return fail(res, 502, 'The plan could not be read. Please try again.');
+      if (!plan.overview.length && !plan.sections.length) return bail(502, 'The plan could not be read. Please try again.');
       if (team) { const sp = scrubPlan(plan, terms); plan = sp.plan; fixed = sp.hit; }
       result = { plan, clean_message: planText(plan) };
     } else {
@@ -730,11 +778,13 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
       sb('/rest/v1/activity', req.token, { method: 'POST', prefer: 'return=minimal', body: { team_id: teamForLog.id, user_id: req.user, email: req.email, mode, client_label: clientLabel || null, redacted: Array.isArray(result.redacted_items) ? result.redacted_items.length : null } })
         .then(r => { if (!r.ok) console.error('Activity log failed', r.status, JSON.stringify(r.data)); }).catch(e => console.error('Activity log error', e.message));
     }
+    if (started) { res.write(JSON.stringify({ result }) + '\n'); return res.end(); }
     return res.json({ result });
   } catch (err) {
+    if (gone) return;
     console.error('Proxy error:', err);
     const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    return fail(res, timedOut ? 504 : 502, timedOut ? 'The AI took too long to answer. Please try again.' : 'Could not reach the AI service: ' + (err && err.message));
+    return bail(timedOut ? 504 : 502, timedOut ? 'The AI took too long to answer. Please try again.' : 'Could not reach the AI service: ' + (err && err.message));
   }
 });
 

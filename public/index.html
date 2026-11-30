@@ -399,6 +399,11 @@
   #pal-input{width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:11px 14px;font-family:var(--sans);font-size:15px;margin:10px 0}
   .pal-i{padding:10px 12px;border-radius:9px;cursor:pointer;font-size:14px;color:var(--text2)}.pal-i.on,.pal-i:hover{background:var(--accent-dim);color:#9cc2ff}
   @media (max-width:700px){.gsteps{grid-template-columns:1fr}.res-top{top:57px}}
+  .pprog{display:none;margin-top:14px;border:1px solid var(--border);border-radius:12px;padding:14px 16px;background:var(--surface2)}.pprog.show{display:block}
+  .pprog-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:14px;font-weight:600}.pprog-top small{font-weight:400;color:var(--text3);font-size:12.5px}
+  .pbar{height:5px;background:var(--border);border-radius:9px;margin:10px 0 12px;overflow:hidden}.pbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+  .pprog .wk-steps{flex-direction:row;flex-wrap:wrap;gap:6px 16px;font-size:13px}
+  .pprog-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--text3)}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -577,6 +582,12 @@
           </div>
           <div class="plan-secs"><div class="lbl2">Include in the plan</div><div class="chips" id="plan-secs"></div>
             <div class="plan-cur" id="plan-cur" style="display:none">Costing currency <select id="plan-currency"><option>USD</option><option>AED</option><option>PKR</option><option>EUR</option><option>GBP</option><option>INR</option></select> <span id="plan-cost-note">Costing is an estimate for the client, built from the plan's effort. If the brief states a budget, the plan is checked against it.</span></div>
+          </div>
+          <div class="pprog" id="plan-prog" role="status" aria-live="polite">
+            <div class="pprog-top"><span id="pp-title">Writing your development plan</span><small id="pp-eta"></small></div>
+            <div class="pbar"><i id="pp-bar"></i></div>
+            <div class="wk-steps" id="pp-steps"></div>
+            <div class="pprog-foot"><span>Saved to the project automatically when it finishes.</span><button class="action-btn" onclick="planCancel()">Cancel</button></div>
           </div>
           <div class="plan-out" id="plan-out">
             <div class="plan-doc" id="plan-doc"></div>
@@ -1479,6 +1490,8 @@ async function runAgent(opts) {
 
 
 // ── DEV PLAN (uses the same message as context) ──
+let planAbort = null;
+function planCancel() { if (planAbort && planAbort.cancel) planAbort.cancel(); }
 let planOpt = { persona:'software', aud:'team' }, planText = '';
 
 const PLAN_SECS = [['objectives','Objectives'],['scope','Scope & deliverables'],['phases','Phases'],['timeline','Timeline'],['team','Team & roles'],['costing','Costing'],['risks','Risks'],['assumptions','Assumptions & questions'],['components','Components & suppliers','hw'],['certification','Testing & certification','hw']];
@@ -1561,25 +1574,60 @@ function planHtml(t) {
 }
 async function runPlan() {
   if (!lastSource) { toast('The original message is not available. Paste it again and run Declassify first.', 6000); return; }
-  const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan… up to 2 minutes';
+  const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan…';
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
     custom: document.getElementById('custom-rules').value.trim(), context: document.getElementById('team-context').value.trim(),
     sections: [...planSecs], currency: document.getElementById('plan-currency').value,
     clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
+  payload.stream = true;
+  const order = ['objectives','scope','phases','timeline','team','costing','components','certification','risks','assumptions'].filter(k=>planSecs.has(k) && !(planOpt.aud==='team'&&k==='costing'));
+  const lbl = Object.fromEntries(PLAN_SECS.map(s=>[s[0],s[1]])); lbl.overview='Overview';
+  const steps = ['overview', ...order];
+  planAbort = new AbortController(); let cancelled = false; planAbort.cancel = ()=>{ cancelled = true; planAbort.abort(); };
+  const t0 = Date.now(); let doneN = 0;
+  const prog = document.getElementById('plan-prog'); document.getElementById('plan-out').classList.remove('show'); prog.classList.add('show');
+  document.getElementById('pp-title').textContent = 'Writing your ' + (planOpt.persona==='hardware'?'hardware':'software') + ' development plan';
+  const paint = (done, cur) => {
+    doneN = done.length;
+    document.getElementById('pp-steps').innerHTML = steps.map(k=>`<span class="${done.includes(k)?'done':k===cur?'cur':''}">${lbl[k]||k}</span>`).join('');
+    document.getElementById('pp-bar').style.width = Math.min(96, Math.round(done.length/steps.length*100 + (cur?4:0))) + '%';
+  };
+  const tick = () => { const el = Math.round((Date.now()-t0)/1000); let eta;
+    if (doneN >= 2) { const left = Math.max(5, Math.round(el/doneN*(steps.length-doneN))); eta = 'about ' + left + ' seconds left'; } else eta = 'usually 1 to 2 minutes';
+    document.getElementById('pp-eta').textContent = el + 's · ' + eta; };
+  paint([], 'overview'); tick(); const tk = setInterval(tick, 1000);
+  let data = null;
   try {
-    let timer; const timeout = new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('TIMEOUT')),195000); });
-    const res = await Promise.race([timeout, api('/api/declassify', { method:'POST', headers:jsonHdr, body:JSON.stringify(payload) })]); clearTimeout(timer);
-    const raw = await res.text(); let data; try { data = JSON.parse(raw); } catch(e) { toast('The server sent back a web page instead of data. It may be starting up, so try again in a minute.', 9000); return; }
+    const res = await api('/api/declassify', { method:'POST', headers:jsonHdr, body:JSON.stringify(payload), signal: planAbort.signal });
     if (res.status === 401) { sessionExpired(); return; }
-    if (data.error || !res.ok) { const m=data.error&&(data.error.message||data.error); toast(m||('Server error ('+res.status+')'), 9000); return; }
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('ndjson')) {
+      const raw = await res.text(); let d; try { d = JSON.parse(raw); } catch(e) { toast('The server sent back a web page instead of data. It may be starting up, so try again in a minute.', 9000); return; }
+      if (d.error || !res.ok) { const m=d.error&&(d.error.message||d.error); toast(m||('Server error ('+res.status+')'), 9000); return; }
+      data = d;
+    } else {
+      const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+      while (true) {
+        const { value, done } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream:true }); let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0,i).trim(); buf = buf.slice(i+1); if (!line) continue;
+          let ev; try { ev = JSON.parse(line); } catch(e) { continue; }
+          if (ev.error) { toast(typeof ev.error==='string'?ev.error:'Something went wrong. Please try again.', 9000); return; }
+          if (ev.result) data = { result: ev.result };
+          else if (ev.p) { const dn = []; if (ev.p.overview) dn.push('overview'); (ev.p.done||[]).forEach(k=>dn.push(k)); paint(dn, ev.p.cur || (ev.p.overview ? '' : 'overview')); }
+        }
+      }
+      if (!data) { toast('The connection ended before the plan was finished. Please try again.', 8000); return; }
+    }
     planText = data.result.clean_message || ''; planObj = data.result.plan || null;
     document.getElementById('plan-doc').innerHTML = planObj ? planDocHtml(planObj) : planHtml(planText);
     document.getElementById('plan-note').textContent = (planOpt.aud==='team' ? 'Team version: client name, company, prices and contact details are removed. ' : (planSecs.has('costing') ? 'Client version: costing is an estimate. Confirm it before you send. ' : 'Client version. ')) + 'This is a draft. Check timelines before you send it.';
     document.getElementById('plan-out').classList.add('show'); collapsify(document.getElementById('plan-doc'), 340, 'var(--surface)');
     { const js = planObj ? JSON.stringify(planObj) : ''; saveToProject('plan', (planObj && planObj.title ? planObj.title : 'Dev plan') + ' · ' + (planOpt.aud==='team'?'team':'client'), js && js.length <= 38000 ? js : planText, { persona: planOpt.persona, audience: planOpt.aud }); }
-  } catch(err) { toast(err.message==='TIMEOUT' ? 'Timed out. Please try again.' : 'Error: '+err.message); }
-  finally { btn.disabled=false; lab.textContent='Generate dev plan'; }
+  } catch(err) { if (!cancelled) toast('Error: '+err.message); else toast('Cancelled'); }
+  finally { clearInterval(tk); prog.classList.remove('show'); planAbort = null; btn.disabled=false; lab.textContent='Generate dev plan'; }
 }
 function planCopy() { navigator.clipboard.writeText(planObj ? planToText(planObj) : planText.replace(/^##\s+/gm,'')).then(()=>{ const b=document.getElementById('plan-copy'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',2000); toast('Copied'); }, ()=>toast('Select the text and copy it')); }
 function planExport(kind) { if (!planText) return; if (planObj) { ({ txt: planDownloadTxt, pdf: planDownloadPdf, word: planDownloadWord })[kind](planObj); return; } const fn = { txt: downloadTxt, pdf: downloadPdf, word: downloadWord }[kind]; const prev=currentOutput; currentOutput={ clean_message:planText, _mode:'plan' }; try { fn(); } finally { currentOutput=prev; } }

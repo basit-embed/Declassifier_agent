@@ -359,6 +359,46 @@
   .pt-table td{padding:7px 10px;border:1px solid var(--border2);vertical-align:top}
   .pt-table tr:nth-child(even) td{background:rgba(255,255,255,.025)}
   .pt-table tr.tot td{font-weight:700;background:rgba(79,142,247,.12)}
+
+  .clampable.clamp{max-height:var(--cl,170px);overflow:hidden;position:relative}
+  .clampable.clamp::after{content:'';position:absolute;left:0;right:0;bottom:0;height:64px;background:linear-gradient(rgba(0,0,0,0),var(--fade,var(--surface2)));pointer-events:none}
+  .readmore{display:block;margin:8px auto 0;background:none;border:1px solid var(--border2);color:var(--accent);font-family:var(--sans);font-size:12.5px;padding:6px 16px;border-radius:99px;cursor:pointer}
+  .readmore:hover{border-color:rgba(79,142,247,.6);background:var(--accent-dim)}
+  .editor textarea{max-height:300px;overflow-y:auto;scrollbar-gutter:stable}
+  .editor .mirror{scrollbar-gutter:stable}
+
+  /* v9: sticky bar, tabs, guide, warning, shortcuts */
+  .res{overflow:visible}
+  .res-top{position:sticky;top:57px;z-index:30;background:rgba(22,26,32,.96);backdrop-filter:blur(8px);border-radius:15px 15px 0 0}
+  .rtabs{display:flex;gap:2px;padding:0 .8rem;border-bottom:1px solid var(--border);overflow-x:auto}
+  .rtab{background:none;border:0;border-bottom:2px solid transparent;color:var(--text2);font-family:var(--sans);font-size:13.5px;padding:11px 14px;cursor:pointer;white-space:nowrap}
+  .rtab:hover{color:var(--text)}.rtab.on{color:#9cc2ff;border-bottom-color:var(--accent);font-weight:600}
+  .pane{display:none}.pane.on{display:block}
+  #pane-review .review{display:block;margin-top:0}
+  #pane-details .more{margin-top:0;border:0;background:transparent}#pane-details .more>summary{display:none}
+  .cta{margin-top:14px;padding:14px;border:1px dashed var(--border2);border-radius:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .cta span{font-size:12.5px;color:var(--text2)}
+  .cwarn{display:none;margin-bottom:14px;background:rgba(240,169,74,.08);border:1px solid rgba(240,169,74,.5);border-radius:12px;padding:14px 16px}
+  .cwarn.show{display:block}.cwarn b{color:var(--amber,#f0a94a)}
+  .cwarn .items{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+  .cwarn .it{background:rgba(232,92,92,.18);box-shadow:inset 0 -2px #e85c5c;border-radius:5px;padding:1px 8px;font-size:13px}
+  .cwarn .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .cwarn.flash{animation:flash .6s ease 2}@keyframes flash{50%{box-shadow:0 0 0 4px rgba(240,169,74,.45)}}
+  .guide{background:var(--surface);border:1px solid rgba(79,142,247,.35);border-radius:18px;padding:18px 20px;margin:0 0 14px;display:none}
+  .guide.show{display:block}
+  .gsteps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}
+  .gstep{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--text2)}
+  .gstep b{display:block;color:var(--text);font-size:14px;margin:6px 0 2px}
+  .gnum{width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;display:inline-grid;place-items:center;font-weight:700;font-size:12px}
+  .guide-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .kbm{position:fixed;inset:0;z-index:960;background:rgba(0,0,0,.6);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+  .kbm.open{display:flex}
+  .kbm .box{width:min(560px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:18px;padding:20px;box-shadow:0 30px 80px rgba(0,0,0,.7)}
+  .kbrow{display:flex;justify-content:space-between;align-items:center;padding:8px 0;font-size:14px}
+  .kbd{font-size:11.5px;border:1px solid var(--border2);border-radius:6px;padding:2px 7px;color:var(--text2);background:var(--surface2);margin-left:4px;display:inline-block}
+  #pal-input{width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:11px 14px;font-family:var(--sans);font-size:15px;margin:10px 0}
+  .pal-i{padding:10px 12px;border-radius:9px;cursor:pointer;font-size:14px;color:var(--text2)}.pal-i.on,.pal-i:hover{background:var(--accent-dim);color:#9cc2ff}
+  @media (max-width:700px){.gsteps{grid-template-columns:1fr}.res-top{top:57px}}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -429,6 +469,11 @@
     <p>Paste a message, drop a PDF, Word file or screenshot, or press Ctrl+V anywhere. Sensitive details light up before you send.</p>
   </div>
 
+  <div class="guide" id="guide">
+    <div class="guide-top"><b style="font-size:16px">Welcome to ClearPass 👋 Three steps to your first safe message</b><button class="pb-link" onclick="dismissGuide()">Hide</button></div>
+    <div class="gsteps"><div class="gstep"><span class="gnum">1</span><b>Paste or drop</b>A client message, PDF, Word file or screenshot.</div><div class="gstep"><span class="gnum">2</span><b>Declassify</b>Names, prices and contacts are removed.</div><div class="gstep"><span class="gnum">3</span><b>Send it on</b>Copy it, or generate a dev plan.</div></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="run-btn run" style="padding:10px 18px" onclick="guideTry()">Try it with an example</button><span style="font-size:12.5px;color:var(--text3)">or skip this and paste your own message below</span></div>
+  </div>
   <div class="bar" id="cmd-bar">
     <div class="projbar" id="projbar">
       <div class="pb-left"><span class="pb-label">Project</span>
@@ -495,7 +540,7 @@
       <div class="res-top">
         <div style="display:flex;align-items:center;gap:10px"><span id="sensitivity-badge" class="status-badge"></span><span id="redact-count" style="font-size:13px;color:var(--text2);"></span></div>
         <div class="output-actions">
-          <button class="action-btn copy-primary" id="copy-btn" onclick="copyClean()">Copy</button>
+          <button class="action-btn copy-primary" id="copy-btn" onclick="copyClean()" title="Copy (Alt+C)">Copy</button>
           <button class="action-btn" onclick="downloadTxt()">.txt</button>
           <button class="action-btn" onclick="downloadPdf()">PDF</button>
           <button class="action-btn" onclick="downloadWord()">Word</button>
@@ -503,19 +548,32 @@
           <button class="action-btn" id="review-btn" onclick="toggleReview()">Review details</button>
         </div>
       </div>
+      <div class="rtabs" id="rtabs" role="tablist">
+        <button class="rtab on" data-pane="clean" onclick="setTab('clean')">Clean message</button>
+        <button class="rtab" data-pane="plan" id="tab-plan" onclick="setTab('plan')">Dev plan</button>
+        <button class="rtab" data-pane="details" id="tab-details" onclick="setTab('details')">Details</button>
+        <button class="rtab" data-pane="review" id="tab-review" onclick="toggleReview()">Review</button>
+      </div>
       <div class="res-body">
+        <div class="pane on" id="pane-clean">
+        <div class="cwarn" id="copy-warn"><b>Check before you send</b> <span id="cw-count" style="color:var(--text2)"></span>
+          <div class="items" id="cw-items"></div>
+          <div class="acts"><button class="action-btn copy-primary" id="cw-hide" onclick="warnHide()">Hide them and update</button><button class="action-btn" onclick="copyClean(true)">Copy anyway</button><span style="font-size:12px;color:var(--text3)">Updating takes about 10 seconds</span></div></div>
         <div class="leak-box" id="leak-box"></div>
         <div class="risk-box" id="risk-box"><b>Check before you send</b><ul id="risk-list"></ul></div>
         <div class="output-section-label" id="clean-label">✅ Ready to send</div>
         <div class="message-box" id="output-clean" style="border-color:rgba(61,186,126,0.3);"></div>
         <div class="ask-box" id="ask-box" style="margin-top:1rem"><b>Ask your client before assigning (not part of the brief)</b><ul id="ask-list"></ul></div>
+        <div class="cta" id="plan-cta"><div><b>Need a development plan for this?</b><br><span>Uses the message above. Nothing to paste again.</span></div><button class="run-btn run" style="padding:9px 18px" onclick="setTab('plan')">Open dev plan</button></div>
+        </div>
+        <div class="pane" id="pane-plan">
 
         <div class="plan" id="plan-box">
           <div class="plan-top"><div><b>Need a development plan for this?</b><br><span>It uses the message above, so there is nothing to paste again.</span></div></div>
           <div class="plan-opts">
             <div class="seg" id="plan-persona" role="group" aria-label="Specialist"><button class="on" data-v="software" onclick="planPick('persona',this)">Software / Web</button><button data-v="hardware" onclick="planPick('persona',this)">Hardware</button></div>
             <div class="seg" id="plan-aud" role="group" aria-label="Audience"><button class="on" data-v="team" onclick="planPick('aud',this)">For my team (cleaned)</button><button data-v="client" onclick="planPick('aud',this)">For the client</button></div>
-            <button class="run-btn run" id="plan-btn" onclick="runPlan()" style="padding:9px 18px"><span id="plan-btn-label">Generate dev plan</span></button>
+            <button class="run-btn run" id="plan-btn" onclick="runPlan()" title="Alt+P" style="padding:9px 18px"><span id="plan-btn-label">Generate dev plan</span></button>
           </div>
           <div class="plan-secs"><div class="lbl2">Include in the plan</div><div class="chips" id="plan-secs"></div>
             <div class="plan-cur" id="plan-cur" style="display:none">Costing currency <select id="plan-currency"><option>USD</option><option>AED</option><option>PKR</option><option>EUR</option><option>GBP</option><option>INR</option></select> <span id="plan-cost-note">Costing is an estimate for the client, built from the plan's effort. If the brief states a budget, the plan is checked against it.</span></div>
@@ -527,6 +585,8 @@
           </div>
         </div>
 
+        </div>
+        <div class="pane" id="pane-review">
         <div class="review" id="review">
           <div class="rv-grid">
             <div><div class="output-section-label">Your original. Click a hidden item to keep it, or a green one to hide it again.</div><div class="rv-doc" id="rv-doc"></div></div>
@@ -539,7 +599,9 @@
           </div>
         </div>
 
-        <details class="more" id="more-details">
+        </div>
+        <div class="pane" id="pane-details">
+        <details class="more" id="more-details" open>
           <summary>Show details: what was removed and summary</summary>
           <div class="more-body">
             <div class="output-section-label" style="margin-top:12px">Full view with redaction markers</div>
@@ -553,6 +615,7 @@
             <div style="margin-top:12px"><button class="action-btn" onclick="downloadLog()" title="Private: contains the original client details. Do not share.">Download private log (contains originals)</button></div>
           </div>
         </details>
+        </div>
       </div>
     </div>
   </div>
@@ -583,7 +646,7 @@
   </div>
 </div>
 
-<footer>ClearPass — built with Claude AI &nbsp;·&nbsp; <a href="https://docs.anthropic.com" target="_blank">Anthropic docs</a></footer>
+<footer>ClearPass — built with Claude AI &nbsp;·&nbsp; <a href="https://docs.anthropic.com" target="_blank">Anthropic docs</a> &nbsp;·&nbsp; <a href="#" onclick="openKb();return false">⌨ Shortcuts</a></footer>
 </div>
 
 
@@ -614,6 +677,15 @@
     <div class="login-error" id="recovery-error"></div></div>
 </div>
 
+<div class="kbm" id="kb-modal" onclick="if(event.target===this)closeKb()"><div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:16px">Keyboard shortcuts</b><span class="kbd">Esc</span></div>
+<div class="kbrow"><span>Declassify</span><span><span class="kbd">Ctrl</span><span class="kbd">Enter</span></span></div>
+<div class="kbrow"><span>Copy the clean result</span><span><span class="kbd">Alt</span><span class="kbd">C</span></span></div>
+<div class="kbrow"><span>Open the dev plan</span><span><span class="kbd">Alt</span><span class="kbd">P</span></span></div>
+<div class="kbrow"><span>New message</span><span><span class="kbd">Alt</span><span class="kbd">N</span></span></div>
+<div class="kbrow"><span>Switch project</span><span><span class="kbd">Ctrl</span><span class="kbd">K</span></span></div>
+<div class="kbrow"><span>Show this panel</span><span><span class="kbd">?</span></span></div>
+<div style="font-size:12px;color:var(--text3);margin-top:8px">On a Mac use Option instead of Alt and Cmd instead of Ctrl.</div></div></div>
+<div class="kbm" id="pal-modal" onclick="if(event.target===this)closePal()"><div class="box"><b style="font-size:16px">Switch project</b><input id="pal-input" placeholder="Search projects…" oninput="palRender()" autocomplete="off" /><div id="pal-list"></div></div></div>
 <div id="toast"></div>
 
 <script>
@@ -831,7 +903,7 @@ function showApp() {
   loadHistory();
   vaultLoad();
   applyTeamUi();
-  loadProjects();
+  loadProjects(); guideShow();
   try { document.getElementById('strict-on').checked = localStorage.getItem('cp_strict')==='1'; } catch(e) {}
   syncStrict(); setMode(mode);
 }
@@ -889,6 +961,18 @@ function getActiveTags() {
   return Array.from(document.querySelectorAll('.tag-btn.on')).map(b => b.dataset.key);
 }
 
+
+// ── READ MORE: long text shows a few lines, then expands ──
+function collapsify(el, px, fade) {
+  if (!el) return; const nx = el.nextElementSibling; if (nx && nx.classList.contains('readmore')) nx.remove();
+  el.classList.remove('clamp'); el.classList.add('clampable'); el.style.setProperty('--cl', px + 'px'); if (fade) el.style.setProperty('--fade', fade);
+  if (el.scrollHeight <= px * 1.3) return;
+  el.classList.add('clamp');
+  const b = document.createElement('button'); b.className = 'readmore'; b.textContent = 'Read more ▾'; b.setAttribute('aria-expanded', 'false');
+  b.onclick = () => { const open = el.classList.toggle('clamp') === false; b.textContent = open ? 'Show less ▴' : 'Read more ▾'; b.setAttribute('aria-expanded', String(open)); };
+  el.after(b);
+}
+
 // ── LIVE SCAN (runs in the browser only; the AI still does the real work) ──
 const SCAN_RX = [
   ['e', /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g],
@@ -909,7 +993,7 @@ function scanRanges(t) {
 }
 function scan() {
   const ta=document.getElementById('msg-input'), t=ta.value;
-  ta.style.height='auto'; ta.style.height=Math.max(150,ta.scrollHeight)+'px';
+  ta.style.height='auto'; ta.style.height=Math.min(300,Math.max(150,ta.scrollHeight))+'px';
   const note=document.getElementById('live-note');
   let html='', pos=0, n=0;
   if (mode!=='reply') { scanRanges(t).forEach(([s,e,k])=>{ html+=escHtml(t.slice(pos,s))+`<mark class="${k}">${escHtml(t.slice(s,e))}</mark>`; pos=e; n++; }); }
@@ -952,6 +1036,7 @@ function chatCleanNow() {
   c.value=(c.value?c.value+'\n':'')+names.map(n=>n).join('\n'); // also hide the real speaker names if they appear inside messages
   scan(); toast('Chat cleaned: timestamps removed, names replaced with Person A, B…');
 }
+document.addEventListener('DOMContentLoaded',()=>{ const ta=document.getElementById('msg-input'); if (ta) ta.addEventListener('scroll',()=>{ document.getElementById('mirror').scrollTop = ta.scrollTop; }); });
 function onInput() { if (!document.getElementById('msg-input').value.trim()) srcFile=null; scan(); }
 function onClientChange() { scan(); if (PROJ.active) projectLinkClient(); }
 function fillExample() {
@@ -1323,7 +1408,7 @@ function pvOpen(id) { const x = PROJ.items.find(i=>i.id===id); if (!x) return; P
   document.getElementById('pv-title').textContent = x.title || 'Untitled';
   const t = document.getElementById('pv-text'); const po = x.kind==='plan' ? parsePlanContent(x.content) : null; if (po) t.innerHTML = planDocHtml(po); else if (x.kind==='plan') t.innerHTML = planHtml(x.content); else t.textContent = x.content;
   t.style.whiteSpace = x.kind==='plan' ? 'normal' : 'pre-wrap'; t.classList.toggle('plan-doc', x.kind==='plan');
-  document.getElementById('pv').style.display='block'; document.getElementById('pv').scrollIntoView({behavior:'smooth',block:'nearest'}); }
+  document.getElementById('pv').style.display='block'; collapsify(t, 300, 'var(--surface)'); document.getElementById('pv').scrollIntoView({behavior:'smooth',block:'nearest'}); }
 function pvClose() { document.getElementById('pv').style.display='none'; PROJ.viewing=null; }
 function pvCopy() { if (!PROJ.viewing) return; const po = parsePlanContent(PROJ.viewing.content); navigator.clipboard.writeText(po ? planToText(po) : PROJ.viewing.content.replace(/^##\s+/gm,'')).then(()=>{ toast('Copied'); }, ()=>toast('Select the text and copy it')); }
 function pvExport(fn) { const x = PROJ.viewing; if (!x) return; const po = x.kind==='plan' ? parsePlanContent(x.content) : null; if (po) { (fn===downloadPdf ? planDownloadPdf : fn===downloadWord ? planDownloadWord : planDownloadTxt)(po); return; } const prev=currentOutput; currentOutput={ clean_message:x.content, _mode:x.kind==='plan'?'plan':(x.kind==='brief'?'brief':'msg') }; try { fn(); } finally { currentOutput=prev; } }
@@ -1382,7 +1467,7 @@ async function runAgent(opts) {
       parsed.declassified_message = t;
     }
     if (!lastSource && parsed.extracted_text) lastSource = parsed.extracted_text;
-    currentOutput = parsed; renderOutput(parsed);
+    currentOutput = parsed; renderOutput(parsed); dismissGuide();
     if (mode!=='reply') saveHistory(parsed);
     const body = (parsed.clean_message || parsed.declassified_message || '');
     saveToProject(mode, (mode==='reply' ? 'Reply: ' : '') + (body.split('\n').find(l=>l.trim()) || 'Untitled').trim().slice(0,90), body, { sensitivity: parsed.sensitivity_level, count: (parsed.redacted_items||[]).length });
@@ -1489,7 +1574,7 @@ async function runPlan() {
     planText = data.result.clean_message || ''; planObj = data.result.plan || null;
     document.getElementById('plan-doc').innerHTML = planObj ? planDocHtml(planObj) : planHtml(planText);
     document.getElementById('plan-note').textContent = (planOpt.aud==='team' ? 'Team version: client name, company, prices and contact details are removed. ' : (planSecs.has('costing') ? 'Client version: costing is an estimate. Confirm it before you send. ' : 'Client version. ')) + 'This is a draft. Check timelines before you send it.';
-    document.getElementById('plan-out').classList.add('show');
+    document.getElementById('plan-out').classList.add('show'); collapsify(document.getElementById('plan-doc'), 340, 'var(--surface)');
     { const js = planObj ? JSON.stringify(planObj) : ''; saveToProject('plan', (planObj && planObj.title ? planObj.title : 'Dev plan') + ' · ' + (planOpt.aud==='team'?'team':'client'), js && js.length <= 38000 ? js : planText, { persona: planOpt.persona, audience: planOpt.aud }); }
   } catch(err) { toast(err.message==='TIMEOUT' ? 'Timed out. Please try again.' : 'Error: '+err.message); }
   finally { btn.disabled=false; lab.textContent='Generate dev plan'; }
@@ -1497,13 +1582,79 @@ async function runPlan() {
 function planCopy() { navigator.clipboard.writeText(planObj ? planToText(planObj) : planText.replace(/^##\s+/gm,'')).then(()=>{ const b=document.getElementById('plan-copy'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',2000); toast('Copied'); }, ()=>toast('Select the text and copy it')); }
 function planExport(kind) { if (!planText) return; if (planObj) { ({ txt: planDownloadTxt, pdf: planDownloadPdf, word: planDownloadWord })[kind](planObj); return; } const fn = { txt: downloadTxt, pdf: downloadPdf, word: downloadWord }[kind]; const prev=currentOutput; currentOutput={ clean_message:planText, _mode:'plan' }; try { fn(); } finally { currentOutput=prev; } }
 
+
+// ── v9: tabs, copy check, guide, shortcuts ──
+let warnPending = [];
+function setTab(name) {
+  document.querySelectorAll('.rtab').forEach(b=>b.classList.toggle('on', b.dataset.pane===name));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on', p.id==='pane-'+name));
+  if (name==='details') collapsify(document.getElementById('output-msg'), 170, 'var(--surface2)');
+  if (name==='plan' && planObj) collapsify(document.getElementById('plan-doc'), 340, 'var(--surface)');
+}
+function leftovers(text) {
+  if (!text) return []; const seen = new Set(), out = [];
+  scanRanges(text).forEach(([s,e])=>{ const v=text.slice(s,e).trim(); if (v && !seen.has(v)) { seen.add(v); out.push(v); } });
+  return out;
+}
+function showCopyWarning(d) {
+  const box = document.getElementById('copy-warn');
+  const txt = (d.clean_message || d.declassified_message || '');
+  warnPending = (d._mode==='reply' || d._mode==='plan') ? [] : leftovers(txt);
+  if (!warnPending.length) { box.classList.remove('show'); return; }
+  document.getElementById('cw-count').textContent = `${warnPending.length} thing${warnPending.length>1?'s':''} in this text still look${warnPending.length>1?'':'s'} sensitive`;
+  document.getElementById('cw-items').innerHTML = warnPending.map(x=>`<span class="it">${escHtml(x)}</span>`).join('');
+  document.getElementById('cw-hide').disabled = !lastSource;
+  box.classList.add('show');
+}
+async function warnHide() {
+  if (!lastSource) { toast('The original text is not available. Use the Review tab.'); return; }
+  const extra = warnPending.slice(); const m = mode; mode = (currentOutput && currentOutput._mode) || mode;
+  try { await runAgent({ extra, reuse:true }); } finally { mode = m; }
+}
+function guideShow() { try { if (!history.length && localStorage.getItem('cp_guided') !== '1') document.getElementById('guide').classList.add('show'); } catch(e) {} }
+function dismissGuide() { document.getElementById('guide').classList.remove('show'); try { localStorage.setItem('cp_guided','1'); } catch(e) {} }
+function guideTry() { dismissGuide(); setMode('msg'); fillExample(); runAgent(); }
+// shortcuts
+function openKb() { document.getElementById('kb-modal').classList.add('open'); }
+function closeKb() { document.getElementById('kb-modal').classList.remove('open'); }
+let palIdx = 0, palItems = [];
+function openPal() { document.getElementById('pal-modal').classList.add('open'); const i=document.getElementById('pal-input'); i.value=''; palIdx=0; palRender(); i.focus(); }
+function closePal() { document.getElementById('pal-modal').classList.remove('open'); }
+function palRender() {
+  const q = document.getElementById('pal-input').value.trim().toLowerCase();
+  palItems = [{ id:'', name:'No project' }, ...PROJ.list.map(p=>({ id:p.id, name:p.name }))].filter(x=>!q || x.name.toLowerCase().includes(q));
+  palItems.push({ id:'__new', name:'+ New project…' });
+  if (palIdx >= palItems.length) palIdx = palItems.length-1;
+  document.getElementById('pal-list').innerHTML = palItems.map((x,i)=>`<div class="pal-i ${i===palIdx?'on':''}" onclick="palPick(${i})">${x.id===PROJ.active&&x.id!=='__new'?'✓ ':''}${escHtml(x.name)}</div>`).join('');
+}
+function palPick(i) { const x = palItems[i]; if (!x) return; closePal();
+  if (x.id==='__new') { projNewOpen(); return; }
+  document.getElementById('project-select').value = x.id; onProjectChange(); }
+function newMessage() { document.getElementById('output-wrap').classList.remove('show'); const ta=document.getElementById('msg-input'); ta.value=''; removeImage(); srcFile=null; scan(); window.scrollTo({top:0,behavior:'smooth'}); ta.focus(); }
+document.addEventListener('keydown', e=>{
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target&&e.target.tagName)||'');
+  if (e.key==='Escape') { closeKb(); closePal(); return; }
+  if (!document.getElementById('app-screen').classList.contains('visible')) return;
+  if (document.getElementById('pal-modal').classList.contains('open')) {
+    if (e.key==='ArrowDown') { e.preventDefault(); palIdx=Math.min(palIdx+1,palItems.length-1); palRender(); }
+    else if (e.key==='ArrowUp') { e.preventDefault(); palIdx=Math.max(palIdx-1,0); palRender(); }
+    else if (e.key==='Enter') { e.preventDefault(); palPick(palIdx); }
+    return;
+  }
+  if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='k') { e.preventDefault(); openPal(); return; }
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    const k = e.code;
+    if (k==='KeyC') { e.preventDefault(); if (document.getElementById('output-wrap').classList.contains('show')) copyClean(false); }
+    else if (k==='KeyP') { e.preventDefault(); if (document.getElementById('output-wrap').classList.contains('show') && document.getElementById('plan-box').style.display!=='none') { setTab('plan'); runPlan(); } }
+    else if (k==='KeyN') { e.preventDefault(); newMessage(); }
+    return;
+  }
+  if (e.key==='?' && !typing) { e.preventDefault(); openKb(); }
+});
+
 // ── REVIEW (F) ──
 let rv = { items: [], keep: new Set(), extra: [], dirty: false };
-function toggleReview() {
-  const box=document.getElementById('review');
-  if (box.classList.contains('open')) { box.classList.remove('open'); return; }
-  buildReview(); box.classList.add('open'); box.scrollIntoView({behavior:'smooth',block:'nearest'});
-}
+function toggleReview() { buildReview(); setTab('review'); }
 function buildReview() {
   const d=currentOutput||{}; const seen=new Set();
   rv.items=(d.redacted_items||[]).filter(r=>r.original && !seen.has(r.original) && seen.add(r.original)).map(r=>({original:r.original,category:r.category||'other'}));
@@ -1535,7 +1686,6 @@ async function rvApply() {
 
 // ── RENDER ──
 function renderOutput(d) {
-  document.getElementById('more-details').open = false;
   const lb = document.getElementById('leak-box');
   if (d.leaks_fixed && d.leaks_fixed.length) { lb.style.display='block'; lb.innerHTML = '<b>Safety net triggered.</b> The AI left in ' + d.leaks_fixed.map(escHtml).join(', ') + ', so it was removed automatically. Re-read the text once before sending, since the wording around it may need a fix.'; } else { lb.style.display='none'; }
   const levelMap = { low:['status-low','🟢 Low sensitivity'], medium:['status-medium','🟡 Medium sensitivity'], high:['status-high','🔴 High sensitivity'] };
@@ -1566,6 +1716,10 @@ function renderOutput(d) {
     }</tbody></table>`;
   }
   const reply = d._mode==='reply';
+  setTab('clean'); showCopyWarning(d);
+  ['tab-plan','tab-details','tab-review'].forEach(id=>document.getElementById(id).style.display = reply ? 'none' : '');
+  document.getElementById('tab-review').style.display = (reply || !lastSource) ? 'none' : '';
+  document.getElementById('plan-cta').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('review').classList.remove('open');
   renderPlanSecs(); document.getElementById('plan-box').style.display = (reply || !lastSource) ? 'none' : ''; document.getElementById('plan-out').classList.remove('show'); planText='';
   document.getElementById('review-btn').style.display = (reply || !lastSource) ? 'none' : '';
@@ -1573,12 +1727,14 @@ function renderOutput(d) {
   document.getElementById('more-details').style.display = reply ? 'none' : '';
   if (reply) { document.getElementById('sensitivity-badge').className='status-badge status-low'; document.getElementById('sensitivity-badge').textContent='Reply draft'; document.getElementById('redact-count').textContent=''; document.getElementById('clean-label').textContent='✅ Reply for your client'; document.getElementById('leak-box').style.display='none'; document.getElementById('risk-box').style.display='none'; document.getElementById('ask-box').style.display='none'; }
   document.getElementById('output-wrap').classList.add('show');
+  collapsify(document.getElementById('output-clean'), 170, 'var(--surface2)'); collapsify(document.getElementById('output-msg'), 170, 'var(--surface2)');
   document.getElementById('output-wrap').scrollIntoView({ behavior:'smooth', block:'nearest' });
 }
 
 // ── DOWNLOADS ──
-function copyClean() {
+function copyClean(force) {
   if (!currentOutput) return;
+  if (force !== true && warnPending.length && document.getElementById('copy-warn').classList.contains('show')) { setTab('clean'); const w=document.getElementById('copy-warn'); w.classList.remove('flash'); void w.offsetWidth; w.classList.add('flash'); toast('Check the warning first, or press Copy anyway', 4000); return; }
   navigator.clipboard.writeText(currentOutput.clean_message || currentOutput.declassified_message || '').then(() => {
     const btn = document.getElementById('copy-btn');
     btn.textContent = 'Copied!';

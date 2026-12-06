@@ -257,14 +257,14 @@ const PLAN_HINTS = {
   risks: 'table with columns ["Risk","Impact","How to reduce it"].',
   assumptions: 'blocks: "Assumptions" (bullets) and "Open questions" (bullets).',
 };
-function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency }) {
+function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate }) {
   const team = audience === 'team';
   const want = (sections || []).filter(k => PLAN_SECTIONS[k] && (persona === 'hardware' || !['components', 'certification'].includes(k)) && !(team && k === 'costing'));
   const use = PLAN_ORDER.filter(k => (want.length ? want : PLAN_DEFAULTS).includes(k));
   const costing = use.includes('costing');
   const list = use.map(k => `- key "${k}", heading "${PLAN_SECTIONS[k][0]}": ${PLAN_HINTS[k]}`).join('\n');
   const costRule = costing
-    ? `COSTING: give an indicative cost estimate in ${currency}, as ranges per phase or item and a total range, built from the effort in your plan and typical market rates${persona === 'hardware' ? ' (engineering, prototype builds, components, testing and certification, tooling or first production run if in scope)' : ''}. If the requirements state a budget, say in a paragraph whether the plan fits it and where it is tight, and do not exceed it without saying so. Never present it as a fixed quote.`
+    ? `COSTING: give an indicative cost estimate in ${currency}, as ranges per phase or item and a total range, built from the effort in your plan ${rate ? `priced at the owner's own hourly rate of ${rate} ${currency} per hour: estimate hours per phase or item, show hours and the resulting amount, and make the total equal the sum (add any non-labour costs such as components or tooling separately)` : 'and typical market rates'}${persona === 'hardware' ? ' (engineering, prototype builds, components, testing and certification, tooling or first production run if in scope)' : ''}. If the requirements state a budget, say in a paragraph whether the plan fits it and where it is tight, and do not exceed it without saying so. Never present it as a fixed quote.`
     : 'Do not give any prices, costs, rates, budgets or money amounts anywhere, and do not repeat any budget mentioned in the requirements. Effort and timeline only as ranges in weeks or person-days.';
   return `${PLAN_PERSONA[persona] || PLAN_PERSONA.software}
 Write a professional development plan document for the project described in the requirements below.
@@ -329,8 +329,8 @@ function scrubPlan(p, terms) {
   return { plan: walk(p), hit: [...hit] };
 }
 
-function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency }) {
-  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency });
+function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate }) {
+  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate });
   if (mode === 'reply') {
     return `${REPLY_RULES}
 Tone: ${tone}.
@@ -692,7 +692,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
   }
   const clientName = typeof b.clientName === 'string' ? b.clientName.trim().slice(0, 60) : '';
   const tone = ['friendly', 'professional', 'brief'].includes(b.tone) ? { friendly: 'warm and friendly', professional: 'formal and professional', brief: 'very short and direct' }[b.tone] : 'professional but warm';
-  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD' });
+  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0 });
   const content = img
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];

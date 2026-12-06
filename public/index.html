@@ -581,7 +581,7 @@
             <button class="run-btn run" id="plan-btn" onclick="runPlan()" title="Alt+P" style="padding:9px 18px"><span id="plan-btn-label">Generate dev plan</span></button>
           </div>
           <div class="plan-secs"><div class="lbl2">Include in the plan</div><div class="chips" id="plan-secs"></div>
-            <div class="plan-cur" id="plan-cur" style="display:none">Costing currency <select id="plan-currency"><option>USD</option><option>AED</option><option>PKR</option><option>EUR</option><option>GBP</option><option>INR</option></select> <span id="plan-cost-note">Costing is an estimate for the client, built from the plan's effort. If the brief states a budget, the plan is checked against it.</span></div>
+            <div class="plan-cur" id="plan-cur" style="display:none">Costing currency <select id="plan-currency"><option>USD</option><option>AED</option><option>PKR</option><option>EUR</option><option>GBP</option><option>INR</option></select> <label style="display:inline-flex;align-items:center;gap:6px">Your rate per hour <input id="plan-rate" type="number" min="0" step="any" inputmode="decimal" placeholder="optional" style="width:92px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit"></label> <span id="plan-cost-note">Costing is an estimate for the client, built from the plan's effort. Enter your hourly rate to price it with your own rate. If the brief states a budget, the plan is checked against it.</span></div>
           </div>
           <div class="pprog" id="plan-prog" role="status" aria-live="polite">
             <div class="pprog-top"><span id="pp-title">Writing your development plan</span><small id="pp-eta"></small></div>
@@ -657,7 +657,7 @@
   </div>
 </div>
 
-<footer>ClearPass — built with Claude AI &nbsp;·&nbsp; <a href="https://docs.anthropic.com" target="_blank">Anthropic docs</a> &nbsp;·&nbsp; <a href="#" onclick="openKb();return false">⌨ Shortcuts</a></footer>
+<footer>ClearPass &nbsp;·&nbsp; <a href="#" onclick="openKb();return false">⌨ Shortcuts</a></footer>
 </div>
 
 
@@ -1577,7 +1577,7 @@ async function runPlan() {
   const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan…';
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
     custom: document.getElementById('custom-rules').value.trim(), context: document.getElementById('team-context').value.trim(),
-    sections: [...planSecs], currency: document.getElementById('plan-currency').value,
+    sections: [...planSecs], currency: document.getElementById('plan-currency').value, rate: parseFloat(document.getElementById('plan-rate').value) || 0,
     clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
   payload.stream = true;

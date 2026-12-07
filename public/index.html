@@ -404,6 +404,11 @@
   .pbar{height:5px;background:var(--border);border-radius:9px;margin:10px 0 12px;overflow:hidden}.pbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
   .pprog .wk-steps{flex-direction:row;flex-wrap:wrap;gap:6px 16px;font-size:13px}
   .pprog-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--text3)}
+  .pchat{margin-top:16px;border-top:1px solid var(--border);padding-top:14px}
+  .pchat-log{display:flex;flex-direction:column;gap:6px;margin-bottom:10px;font-size:13px}.pchat-log .me{align-self:flex-end;background:var(--accent);color:#fff;padding:7px 12px;border-radius:12px 12px 2px 12px;max-width:85%}.pchat-log .ok{align-self:flex-start;color:var(--green);font-size:12.5px}
+  .pchat-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  .pchat-row{display:flex;gap:8px;align-items:flex-end}.pchat-row textarea{flex:1;height:44px;min-height:44px;resize:none;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;font-size:14px;max-height:120px}
+  .pchat-foot{display:flex;gap:12px;align-items:center;margin-top:8px;font-size:12px;color:var(--text3);flex-wrap:wrap}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -593,6 +598,12 @@
             <div class="plan-doc" id="plan-doc"></div>
             <div class="plan-actions"><button class="action-btn copy-primary" id="plan-copy" onclick="planCopy()">Copy</button><button class="action-btn" onclick="planExport('txt')">.txt</button><button class="action-btn" onclick="planExport('pdf')">PDF</button><button class="action-btn" onclick="planExport('word')">Word</button><button class="action-btn" onclick="runPlan()">Regenerate</button></div>
             <div class="rv-note" id="plan-note"></div>
+            <div class="pchat" id="plan-chat">
+              <div class="pchat-log" id="pc-log"></div>
+              <div class="pchat-chips" id="pc-chips"><button class="chip" onclick="pcSuggest(this)">Make it shorter</button><button class="chip" onclick="pcSuggest(this)">Shorten the timeline</button><button class="chip" onclick="pcSuggest(this)">Add more detail to the phases</button><button class="chip" onclick="pcSuggest(this)">Use simpler wording</button></div>
+              <div class="pchat-row"><textarea id="pc-input" rows="1" maxlength="1000" placeholder="Ask for a change, e.g. add a testing phase, cut the timeline to 12 weeks…" aria-label="Ask for a change to the plan" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();pcSend();}"></textarea><button class="run-btn run" id="pc-send" onclick="pcSend()" style="padding:9px 16px">Update</button></div>
+              <div class="pchat-foot"><button class="action-btn" id="pc-undo" onclick="pcUndo()" style="display:none">Undo last change</button><span>Each change rewrites the plan from your request. Check the result before you send it.</span></div>
+            </div>
           </div>
         </div>
 
@@ -1490,7 +1501,14 @@ async function runAgent(opts) {
 
 
 // ── DEV PLAN (uses the same message as context) ──
-let planAbort = null;
+let planAbort = null, planPrev = null;
+function pcReset() { planPrev = null; document.getElementById('pc-log').innerHTML = ''; document.getElementById('pc-undo').style.display = 'none'; document.getElementById('pc-chips').style.display = ''; }
+function pcLog(t) { const l = document.getElementById('pc-log'); l.insertAdjacentHTML('beforeend', `<div class="me">${escHtml(t)}</div><div class="ok">✓ Plan updated</div>`); document.getElementById('pc-undo').style.display = ''; document.getElementById('pc-chips').style.display = 'none'; document.getElementById('pc-input').value = ''; }
+function pcSuggest(b) { document.getElementById('pc-input').value = b.textContent; pcSend(); }
+async function pcSend() { const v = document.getElementById('pc-input').value.trim(); if (!v) { document.getElementById('pc-input').focus(); return; } if (planAbort) { toast('Wait for the current update to finish'); return; } await runPlan(v); }
+function pcUndo() { if (!planPrev) return; planObj = planPrev.obj; planText = planPrev.text; planPrev = null;
+  document.getElementById('plan-doc').innerHTML = planObj ? planDocHtml(planObj) : planHtml(planText); collapsify(document.getElementById('plan-doc'), 340, 'var(--surface)');
+  const l = document.getElementById('pc-log'); l.insertAdjacentHTML('beforeend','<div class="ok">↶ Last change undone</div>'); document.getElementById('pc-undo').style.display = 'none'; toast('Last change undone'); }
 function planCancel() { if (planAbort && planAbort.cancel) planAbort.cancel(); }
 let planOpt = { persona:'software', aud:'team' }, planText = '';
 
@@ -1572,7 +1590,8 @@ function planHtml(t) {
     else { close(); out+=`<p>${escHtml(l)}</p>`; } });
   close(); return out;
 }
-async function runPlan() {
+async function runPlan(refine) {
+  if (refine && typeof refine !== 'string') refine = '';
   if (!lastSource) { toast('The original message is not available. Paste it again and run Declassify first.', 6000); return; }
   const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan…';
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
@@ -1581,13 +1600,14 @@ async function runPlan() {
     clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
   payload.stream = true;
+  if (refine) { if (!planObj) { toast('Generate the plan first'); btn.disabled=false; lab.textContent='Generate dev plan'; return; } payload.refine = { instruction: refine, plan: planObj }; payload.sections = [...new Set([...payload.sections.filter(k=>!(planOpt.aud==='team'&&k==='costing')), ...(planObj.sections||[]).map(x=>x.key)])]; } else { pcReset(); }
   const order = ['objectives','scope','phases','timeline','team','costing','components','certification','risks','assumptions'].filter(k=>planSecs.has(k) && !(planOpt.aud==='team'&&k==='costing'));
   const lbl = Object.fromEntries(PLAN_SECS.map(s=>[s[0],s[1]])); lbl.overview='Overview';
   const steps = ['overview', ...order];
   planAbort = new AbortController(); let cancelled = false; planAbort.cancel = ()=>{ cancelled = true; planAbort.abort(); };
   const t0 = Date.now(); let doneN = 0;
   const prog = document.getElementById('plan-prog'); document.getElementById('plan-out').classList.remove('show'); prog.classList.add('show');
-  document.getElementById('pp-title').textContent = 'Writing your ' + (planOpt.persona==='hardware'?'hardware':'software') + ' development plan';
+  document.getElementById('pp-title').textContent = refine ? 'Updating your development plan' : 'Writing your ' + (planOpt.persona==='hardware'?'hardware':'software') + ' development plan';
   const paint = (done, cur) => {
     doneN = done.length;
     document.getElementById('pp-steps').innerHTML = steps.map(k=>`<span class="${done.includes(k)?'done':k===cur?'cur':''}">${lbl[k]||k}</span>`).join('');
@@ -1621,6 +1641,7 @@ async function runPlan() {
       }
       if (!data) { toast('The connection ended before the plan was finished. Please try again.', 8000); return; }
     }
+    if (refine) { planPrev = { obj: planObj, text: planText }; pcLog(refine); }
     planText = data.result.clean_message || ''; planObj = data.result.plan || null;
     document.getElementById('plan-doc').innerHTML = planObj ? planDocHtml(planObj) : planHtml(planText);
     document.getElementById('plan-note').textContent = (planOpt.aud==='team' ? 'Team version: client name, company, prices and contact details are removed. ' : (planSecs.has('costing') ? 'Client version: costing is an estimate. Confirm it before you send. ' : 'Client version. ')) + 'This is a draft. Check timelines before you send it.';
@@ -1771,7 +1792,7 @@ function renderOutput(d) {
   document.getElementById('tab-review').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('plan-cta').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('review').classList.remove('open');
-  renderPlanSecs(); document.getElementById('plan-box').style.display = (reply || !lastSource) ? 'none' : ''; document.getElementById('plan-out').classList.remove('show'); planText='';
+  renderPlanSecs(); document.getElementById('plan-box').style.display = (reply || !lastSource) ? 'none' : ''; document.getElementById('plan-out').classList.remove('show'); planText=''; planObj=null; pcReset();
   document.getElementById('review-btn').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('orig-btn').style.display = (!reply && srcFile && document.getElementById('msg-input').value.trim() ? '' : 'none');
   document.getElementById('more-details').style.display = reply ? 'none' : '';

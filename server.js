@@ -257,7 +257,7 @@ const PLAN_HINTS = {
   risks: 'table with columns ["Risk","Impact","How to reduce it"].',
   assumptions: 'blocks: "Assumptions" (bullets) and "Open questions" (bullets).',
 };
-function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate }) {
+function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine }) {
   const team = audience === 'team';
   const want = (sections || []).filter(k => PLAN_SECTIONS[k] && (persona === 'hardware' || !['components', 'certification'].includes(k)) && !(team && k === 'costing'));
   const use = PLAN_ORDER.filter(k => (want.length ? want : PLAN_DEFAULTS).includes(k));
@@ -276,7 +276,12 @@ Do not invent facts the requirements do not state; put gaps under open questions
 ${team ? 'AUDIENCE: the internal or outsourced delivery team. They must not learn who the client is. Never use the client name, company name, product or brand names, contact details, locations or any identifying detail; refer to "the client". Generalise anything that could identify them. Describe the product in generic terms.' : 'AUDIENCE: the client. Address them directly where natural and keep a confident, professional tone. You may use their project details.'}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso: ' + custom : ''}
 ${context ? 'Extra instructions: ' + context : ''}
 
-Return ONLY this JSON (no markdown, no comments):
+${refine ? `CHANGE REQUEST: below is the plan as it currently stands, and the change the user wants. Apply the change and return the COMPLETE updated plan. Keep everything the change does not touch exactly as it is (same wording, same rows). Keep the section list and rules above. If the change asks for something that breaks a rule above (for example prices in a team version), do not do that part.
+Current plan (JSON):
+${refine.plan}
+Change requested: "${refine.instruction}"
+
+` : ''}Return ONLY this JSON (no markdown, no comments):
 {
   "title": "Development Plan: short descriptive project name",
   "overview": ["2 to 4 short paragraphs: what the product or project is, who it is for, what problem it solves and the overall approach"],
@@ -329,8 +334,8 @@ function scrubPlan(p, terms) {
   return { plan: walk(p), hit: [...hit] };
 }
 
-function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate }) {
-  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate });
+function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine }) {
+  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine });
   if (mode === 'reply') {
     return `${REPLY_RULES}
 Tone: ${tone}.
@@ -692,7 +697,15 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
   }
   const clientName = typeof b.clientName === 'string' ? b.clientName.trim().slice(0, 60) : '';
   const tone = ['friendly', 'professional', 'brief'].includes(b.tone) ? { friendly: 'warm and friendly', professional: 'formal and professional', brief: 'very short and direct' }[b.tone] : 'professional but warm';
-  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0 });
+  let refine = null;
+  if (mode === 'plan' && b.refine) {
+    const ins = typeof b.refine.instruction === 'string' ? b.refine.instruction.trim().slice(0, 1200) : '';
+    let pj = ''; try { pj = b.refine.plan && typeof b.refine.plan === 'object' ? JSON.stringify(b.refine.plan) : ''; } catch (e) {}
+    if (!ins || !pj) return fail(res, 400, 'Type what you want to change.');
+    if (pj.length > 45000) return fail(res, 400, 'The plan is too long to edit this way.');
+    refine = { instruction: ins.replace(/"/g, "'"), plan: pj };
+  }
+  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine });
   const content = img
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];

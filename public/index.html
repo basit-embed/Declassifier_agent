@@ -1394,7 +1394,7 @@ function renderProjectSelect() {
   const p = PROJ.list.find(x=>x.id===PROJ.active);
   const sel2 = document.getElementById('project-select'); sel2.title = p ? 'Every run and dev plan is saved to this project (cleaned text only).' : 'Optional: group your work by project.';
 }
-function clearView() { pvClose(); document.getElementById('output-wrap').classList.remove('show'); currentOutput = null; lastSource = ''; }
+function clearView() { pvClose(); document.getElementById('output-wrap').classList.remove('show'); currentOutput = null; lastSource = ''; planObj = null; planText = ''; try { const ta = document.getElementById('msg-input'); ta.value = ''; removeImage(); srcFile = null; scan(); } catch(e) {} }
 function onProjectChange() {
   const v = document.getElementById('project-select').value;
   if (v === '__new') { projNewOpen(); document.getElementById('project-select').value = PROJ.active || ''; return; }

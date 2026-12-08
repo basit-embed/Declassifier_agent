@@ -541,7 +541,7 @@
       <div class="vault-note" id="vault-note">Pick a client in the bar and every run removes their saved names and details, even if the AI misses one. <span id="vault-local-note">Saved only in this browser, never on our server. <a href="#" onclick="vaultBackup();return false" style="color:var(--accent)">Back up</a> · <a href="#" onclick="document.getElementById('vault-import').click();return false" style="color:var(--accent)">Restore</a><input type="file" id="vault-import" accept=".json" style="display:none" onchange="vaultRestore(event)" /></span></div>
     </div>
   </div>
-  <div class="trust">🔒 Your messages aren't stored on our server · saved clients and company rules are applied automatically</div>
+  <div class="trust">🔒 Your original messages are never saved, only cleaned text in your projects · saved clients and company rules are applied automatically</div>
 
   <div id="working" aria-live="polite">
     <div class="wk-steps"><span id="wk1">Reading your message</span><span id="wk2">Finding sensitive details</span><span id="wk3">Writing the clean version</span></div>

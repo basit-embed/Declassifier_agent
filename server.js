@@ -423,13 +423,17 @@ function scrubTerms(result, terms) {
   return hit;
 }
 
-const HOURS_RULE = `HOURS RULE: remove every mention of working hours and time-in-hours: hour or effort estimates (for example "40 hours", "10 hrs a week", "2 hours per day"), working hours, office hours, availability windows, hourly commitments and hour counts. Remove the whole clause so the text still reads naturally. Deadlines and calendar timelines in days, weeks or months are fine.`;
+const HOURS_RULE = `HOURS RULE: remove every mention of working hours and time-in-hours: hour or effort estimates (for example "40 hours", "10 hrs a week", "2 hours per day"), working hours, office hours, availability windows, hourly commitments and hour counts. Remove the whole clause so the text still reads naturally.`;
+const TIME_RULE = `TIMELINE RULE: also remove every timeline detail: deadlines, due dates, delivery or launch dates, schedules, milestones with dates, durations (for example "in 6 weeks", "by March 5", "within 2 months", "ASAP", "end of Q2") and any sentence about when something must be finished. Remove the whole clause so the text still reads naturally. Keep the tasks themselves.`;
 function buildPrompt(o) {
-  const p = buildPromptBase(o);
+  let p = buildPromptBase(o);
+  if (o.mode === 'msg' || o.mode === 'brief') p += '\n\n' + TIME_RULE;
   const keep = o.mode === 'reply' || (o.mode === 'plan' && o.audience === 'client' && (o.sections || []).includes('costing'));
   return keep ? p : p + '\n\n' + HOURS_RULE;
 }
 const HOURS_RX = /(?:\b(?:about|around|approx\.?|approximately|roughly|up to|over|under|max(?:imum)?|min(?:imum)?)\s+)?\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:[-\s](?:man|person|working|billable|dev(?:elopment)?|engineering)[-\s])?(?:hours?|hrs?)\b(?:\s*(?:per|a|\/|each)\s*(?:day|week|month|sprint))?|\b(?:working|office|business|billable)\s+hours\b(?:\s*(?:are|is|:)?\s*\d{1,2}(?::\d{2})?\s?(?:am|pm)?\s*(?:-|–|to)\s*\d{1,2}(?::\d{2})?\s?(?:am|pm)?)?/gi;
+const TIME_RX = /\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:business\s|working\s|calendar\s)?(?:days?|weeks?|months?|years?|sprints?)\b|\b(?:timelines?|deadlines?|due\s+dates?|delivery\s+dates?|launch\s+dates?|go[-\s]live|asap|eta|time\s?frame|turnaround|by\s+(?:the\s+)?(?:end\s+of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{1,2})?|end\s+of\s+(?:q[1-4]|the\s+(?:month|week|year|quarter)))\b/gi;
+function timeIn(t) { TIME_RX.lastIndex = 0; const m = typeof t === 'string' ? t.match(TIME_RX) : null; TIME_RX.lastIndex = 0; return m || []; }
 function stripHoursStr(t) { return typeof t === 'string' ? t.replace(HOURS_RX, '').replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1') : t; }
 function hoursIn(t) { HOURS_RX.lastIndex = 0; const m = typeof t === 'string' ? t.match(HOURS_RX) : null; HOURS_RX.lastIndex = 0; return m || []; }
 async function callClaude(content, opts = {}) {
@@ -795,7 +799,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     } else {
       result = normalise(parsed);
       fixed = scrubTerms(result, terms);
-      if (mode !== 'reply') { for (const k of ['clean_message', 'summary_for_team']) { const hs = hoursIn(result[k]); if (hs.length) { result[k] = result[k].split('\n').map(line => (line.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)\s*/g) || [line]).filter(sen => !hoursIn(sen).length).join('')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); hs.forEach(x => fixed.push(x.trim())); } } }
+      if (mode !== 'reply') { for (const k of ['clean_message', 'summary_for_team']) { const hs = hoursIn(result[k]).concat(mode === 'plan' ? [] : timeIn(result[k])); if (hs.length) { result[k] = result[k].split('\n').map(line => (line.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)\s*/g) || [line]).filter(sen => !hoursIn(sen).length && !timeIn(sen).length).join('')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); hs.forEach(x => fixed.push(x.trim())); } } }
     }
     if (fixed.length) result.leaks_fixed = fixed;
     if (SB_ON && teamForLog) {

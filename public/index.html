@@ -1108,13 +1108,15 @@ const isYear = s => /^(19|20)\d\d$/.test(s);
 const STRONG_RX = /\b(?:pricing|prices?|invoices?|quote[ds]?|quotation|budget(?:ed)?|fees?|payments?|pay(?:s|ing|able)?|paid|upfront|up-front|retainer|deposit|salary|compensation|discounts?|charges?|charged|costs?|payout|rates?\s+of|hourly rate|per hour)\b/i;
 const MONEYSTYLE_RX = /\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d{2}\b/;
 const HOURS_C = /\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:[-\s](?:man|person|working|billable)[-\s])?(?:hours?|hrs?)\b|\b(?:working|office|business|billable|man|person)[-\s]hours\b/i;
-function isPriceSentence(s) { if (HOURS_C.test(s)) return true; MONEY_RX.lastIndex=0; const m=new RegExp(MONEY_RX.source,'i').test(s); return m || MONEYSTYLE_RX.test(s) || STRONG_RX.test(s) || (PRICE_KEY.test(s) && /\d/.test(s)); }
+const TIME_C = /\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:business\s|working\s|calendar\s)?(?:days?|weeks?|months?|years?|sprints?)\b|\b(?:timelines?|deadlines?|due\s+dates?|delivery\s+dates?|launch\s+dates?|go[-\s]live|asap|eta|time\s?frame|turnaround|by\s+(?:the\s+)?(?:end\s+of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:\s+\d{1,2})?|end\s+of\s+(?:q[1-4]|the\s+(?:month|week|year|quarter)))\b/i;
+function isPriceSentence(s) { if (HOURS_C.test(s) || TIME_C.test(s)) return true; MONEY_RX.lastIndex=0; const m=new RegExp(MONEY_RX.source,'i').test(s); return m || MONEYSTYLE_RX.test(s) || STRONG_RX.test(s) || (PRICE_KEY.test(s) && /\d/.test(s)); }
 const PRICE_HEADING = /^\s*(?:pricing|price|prices|payment(?:\s+terms)?|budget|fees?|costs?|commercials?|investment|quotation|quote|rates?|billing)\s*[:\-]?\s*$/i;
 function priceStrings(text) {
   const out = new Set();
   (text.match(MONEY_RX) || []).forEach(x=>out.add(x.trim()));
   (text.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d{2}\b/g) || []).forEach(x=>out.add(x));
   (text.match(new RegExp(HOURS_C.source,'gi')) || []).forEach(x=>out.add(x.trim()));
+  (text.match(new RegExp(TIME_C.source,'gi')) || []).forEach(x=>out.add(x.trim()));
   text.split('\n').forEach(l=>{ if (PRICE_KEY.test(l)) (l.match(NUM_RX)||[]).forEach(x=>{ if(!isYear(x)) out.add(x); }); });
   return [...out];
 }

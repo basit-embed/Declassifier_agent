@@ -334,7 +334,7 @@ function scrubPlan(p, terms) {
   return { plan: walk(p), hit: [...hit] };
 }
 
-function buildPrompt({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine }) {
+function buildPromptBase({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine }) {
   if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine });
   if (mode === 'reply') {
     return `${REPLY_RULES}
@@ -423,6 +423,15 @@ function scrubTerms(result, terms) {
   return hit;
 }
 
+const HOURS_RULE = `HOURS RULE: remove every mention of working hours and time-in-hours: hour or effort estimates (for example "40 hours", "10 hrs a week", "2 hours per day"), working hours, office hours, availability windows, hourly commitments and hour counts. Remove the whole clause so the text still reads naturally. Deadlines and calendar timelines in days, weeks or months are fine.`;
+function buildPrompt(o) {
+  const p = buildPromptBase(o);
+  const keep = o.mode === 'reply' || (o.mode === 'plan' && o.audience === 'client' && (o.sections || []).includes('costing'));
+  return keep ? p : p + '\n\n' + HOURS_RULE;
+}
+const HOURS_RX = /(?:\b(?:about|around|approx\.?|approximately|roughly|up to|over|under|max(?:imum)?|min(?:imum)?)\s+)?\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:[-\s](?:man|person|working|billable|dev(?:elopment)?|engineering)[-\s])?(?:hours?|hrs?)\b(?:\s*(?:per|a|\/|each)\s*(?:day|week|month|sprint))?|\b(?:working|office|business|billable)\s+hours\b(?:\s*(?:are|is|:)?\s*\d{1,2}(?::\d{2})?\s?(?:am|pm)?\s*(?:-|–|to)\s*\d{1,2}(?::\d{2})?\s?(?:am|pm)?)?/gi;
+function stripHoursStr(t) { return typeof t === 'string' ? t.replace(HOURS_RX, '').replace(/\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1') : t; }
+function hoursIn(t) { HOURS_RX.lastIndex = 0; const m = typeof t === 'string' ? t.match(HOURS_RX) : null; HOURS_RX.lastIndex = 0; return m || []; }
 async function callClaude(content, opts = {}) {
   return fetch(API_URL, {
     method: 'POST',
@@ -781,10 +790,12 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
       let plan = normalisePlan(parsed, allowed);
       if (!plan.overview.length && !plan.sections.length) return bail(502, 'The plan could not be read. Please try again.');
       if (team) { const sp = scrubPlan(plan, terms); plan = sp.plan; fixed = sp.hit; }
+      if (!(b.audience === 'client' && allowed.includes('costing'))) { const hw = v => Array.isArray(v) ? v.map(hw) : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hw(x)])) : stripHoursStr(v); plan = hw(plan); }
       result = { plan, clean_message: planText(plan) };
     } else {
       result = normalise(parsed);
       fixed = scrubTerms(result, terms);
+      if (mode !== 'reply') { for (const k of ['clean_message', 'summary_for_team']) { const hs = hoursIn(result[k]); if (hs.length) { result[k] = result[k].split('\n').map(line => (line.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)\s*/g) || [line]).filter(sen => !hoursIn(sen).length).join('')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); hs.forEach(x => fixed.push(x.trim())); } } }
     }
     if (fixed.length) result.leaks_fixed = fixed;
     if (SB_ON && teamForLog) {

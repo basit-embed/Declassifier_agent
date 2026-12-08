@@ -1107,12 +1107,14 @@ const NUM_RX = /[$€£₹]?(?:\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d{3,})/g;
 const isYear = s => /^(19|20)\d\d$/.test(s);
 const STRONG_RX = /\b(?:pricing|prices?|invoices?|quote[ds]?|quotation|budget(?:ed)?|fees?|payments?|pay(?:s|ing|able)?|paid|upfront|up-front|retainer|deposit|salary|compensation|discounts?|charges?|charged|costs?|payout|rates?\s+of|hourly rate|per hour)\b/i;
 const MONEYSTYLE_RX = /\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d{2}\b/;
-function isPriceSentence(s) { MONEY_RX.lastIndex=0; const m=new RegExp(MONEY_RX.source,'i').test(s); return m || MONEYSTYLE_RX.test(s) || STRONG_RX.test(s) || (PRICE_KEY.test(s) && /\d/.test(s)); }
+const HOURS_C = /\b\d[\d,.]*(?:\s?(?:-|–|to)\s?\d[\d,.]*)?\s?(?:[-\s](?:man|person|working|billable)[-\s])?(?:hours?|hrs?)\b|\b(?:working|office|business|billable|man|person)[-\s]hours\b/i;
+function isPriceSentence(s) { if (HOURS_C.test(s)) return true; MONEY_RX.lastIndex=0; const m=new RegExp(MONEY_RX.source,'i').test(s); return m || MONEYSTYLE_RX.test(s) || STRONG_RX.test(s) || (PRICE_KEY.test(s) && /\d/.test(s)); }
 const PRICE_HEADING = /^\s*(?:pricing|price|prices|payment(?:\s+terms)?|budget|fees?|costs?|commercials?|investment|quotation|quote|rates?|billing)\s*[:\-]?\s*$/i;
 function priceStrings(text) {
   const out = new Set();
   (text.match(MONEY_RX) || []).forEach(x=>out.add(x.trim()));
   (text.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\.\d{2}\b/g) || []).forEach(x=>out.add(x));
+  (text.match(new RegExp(HOURS_C.source,'gi')) || []).forEach(x=>out.add(x.trim()));
   text.split('\n').forEach(l=>{ if (PRICE_KEY.test(l)) (l.match(NUM_RX)||[]).forEach(x=>{ if(!isYear(x)) out.add(x); }); });
   return [...out];
 }
@@ -1233,6 +1235,11 @@ async function redactPdf(file, list) {
     // table columns: a short price-word heading hides the numeric-only cells beneath it
     tc.items.forEach((hd,hi)=>{ const s=hd.str.trim(); if (!s || s.length>25 || !PRICE_KEY.test(s)) return; ranges.push([offs[hi], offs[hi]+hd.str.length]); const x0=hd.transform[4], x1=x0+hd.width, y0=hd.transform[5];
       tc.items.forEach((it,i)=>{ if (it===hd || it.transform[5]>=y0-2 || !/^[\s$€£₹\d,.%]+$/.test(it.str) || !/\d/.test(it.str)) return; const a=it.transform[4], b=a+it.width; if (b>=x0-6 && a<=x1+6) ranges.push([offs[i], offs[i]+it.str.length]); }); });
+    const pristine = document.createElement('canvas'); pristine.width = cv.width; pristine.height = cv.height; pristine.getContext('2d').drawImage(cv,0,0);
+    const pc = pristine.getContext('2d');
+    const bgOf = (x1,y1,x2,y2) => { const W=cv.width,H=cv.height, my=Math.max(0,Math.min(H-1,Math.round((y1+y2)/2))), pts=[[x1-5,my],[x2+5,my],[x1,y1-4],[x1,y2+4]]; const cols=[];
+      pts.forEach(([px,py])=>{ if (px<0||py<0||px>=W||py>=H) return; const d=pc.getImageData(Math.round(px),Math.round(py),1,1).data; cols.push([d[0],d[1],d[2]]); });
+      if (!cols.length) return '#fff'; const key=c=>c.map(v=>v>>3).join(','); const cnt={}; cols.forEach(c=>{ const k=key(c); cnt[k]=(cnt[k]||0)+1; }); const best=cols.sort((a,b)=>cnt[key(b)]-cnt[key(a)])[0]; return `rgb(${best[0]},${best[1]},${best[2]})`; };
     total += ranges.length; ctx.fillStyle='#fff';
     ranges.forEach(([s,e])=>{
       tc.items.forEach((it,i)=>{ const a=offs[i], b=a+it.str.length; if (!it.str.length || b<=s || a>=e) return;
@@ -1241,14 +1248,23 @@ async function redactPdf(file, list) {
         const f0 = ctx.measureText(it.str.slice(0, Math.max(s,a)-a)).width/tot, f1 = ctx.measureText(it.str.slice(0, Math.min(e,b)-a)).width/tot; ctx.restore(); ctx.fillStyle='#fff';
         const x=it.transform[4], y=it.transform[5], w=it.width;
         const [rx1,ry1,rx2,ry2]=vp.convertToViewportRectangle([x+w*f0-2.5, y-ht*0.25, x+w*f1+2.5, y+ht*1.0]);
-        ctx.fillRect(Math.min(rx1,rx2), Math.min(ry1,ry2), Math.abs(rx2-rx1), Math.abs(ry2-ry1)); }); });
+        const bx=Math.min(rx1,rx2), by=Math.min(ry1,ry2), bw=Math.abs(rx2-rx1), bh=Math.abs(ry2-ry1);
+        ctx.fillStyle = bgOf(bx,by,bx+bw,by+bh); ctx.fillRect(bx,by,bw,bh); }); });
+    // close the blank gap left by whole removed lines, when nothing else sits beside them
+    const gone = new Set(); const bandsPdf = [];
+    Object.values(lines).forEach(ix=>{ const txt=ix.map(i=>tc.items[i].str).join(' '); if (!isPriceSentence(txt)) return;
+      const srt=ix.slice().sort((p,q)=>tc.items[p].transform[4]-tc.items[q].transform[4]); if (srt.some((i,k)=>k && tc.items[i].transform[4]-(tc.items[srt[k-1]].transform[4]+tc.items[srt[k-1]].width) > 15)) return;
+      let lo=1e9, hi=-1e9; ix.forEach(i=>{ const it=tc.items[i], ht=it.height||Math.abs(it.transform[3])||10, y=it.transform[5]; lo=Math.min(lo,y-ht*0.3-ht*0.4); hi=Math.max(hi,y+ht*1.0); gone.add(i); }); bandsPdf.push([lo,hi,ix]); });
+    const okBands = bandsPdf.filter(([lo,hi,ix])=>!tc.items.some((it,i)=>{ if (ix.includes(i) || gone.has(i) || !it.str.trim()) return false; const ht=it.height||Math.abs(it.transform[3])||10, y=it.transform[5]; return y-ht*0.2 < hi-1 && y+ht*0.9 > lo+1; }));
+    const pxBands = okBands.map(([lo,hi])=>{ const [,a,,b]=vp.convertToViewportRectangle([0,lo,10,hi]); return [Math.max(0,Math.min(a,b)), Math.min(cv.height,Math.max(a,b))]; }).sort((p,q)=>q[0]-p[0]);
+    pxBands.forEach(([t,b])=>{ t=Math.round(t); b=Math.round(b); const hh=b-t; if (hh<2 || b>=cv.height) return; ctx.drawImage(cv,0,b,cv.width,cv.height-b,0,t,cv.width,cv.height-b); ctx.fillStyle=bgOf(2,cv.height-6,8,cv.height-2); ctx.fillRect(0,cv.height-hh,cv.width,hh); });
     const orient = v1.width > v1.height ? 'l' : 'p';
     if (!out) out = new jsPDF({ orientation: orient, unit:'pt', format:[v1.width, v1.height], compress:true });
     else out.addPage([v1.width, v1.height], orient);
     out.addImage(cv.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, v1.width, v1.height);
   }
   out.save(file.name.replace(/\.pdf$/i,'') + '-redacted.pdf');
-  toast(total ? `Done: pricing lines and columns erased (${total}). A PDF can't reflow, so small blank gaps stay where they were. Send the Word version if you need no gaps.` : 'No matches found on the pages. Use the text download instead.', 8000);
+  toast(total ? `Done: pricing and hours erased (${total}). Gaps were closed where possible. A PDF can't fully reflow, so check the pages once.` : 'No matches found on the pages. Use the text download instead.', 8000);
 }
 async function loadDocFile(file) {
   srcFile = null;

@@ -257,7 +257,7 @@ const PLAN_HINTS = {
   risks: 'table with columns ["Risk","Impact","How to reduce it"].',
   assumptions: 'blocks: "Assumptions" (bullets) and "Open questions" (bullets).',
 };
-function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine }) {
+function planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine, prefs }) {
   const team = audience === 'team';
   const want = (sections || []).filter(k => PLAN_SECTIONS[k] && (persona === 'hardware' || !['components', 'certification'].includes(k)) && !(team && k === 'costing'));
   const use = PLAN_ORDER.filter(k => (want.length ? want : PLAN_DEFAULTS).includes(k));
@@ -276,7 +276,10 @@ Do not invent facts the requirements do not state; put gaps under open questions
 ${team ? 'AUDIENCE: the internal or outsourced delivery team. They must not learn who the client is. Never use the client name, company name, product or brand names, contact details, locations or any identifying detail; refer to "the client". Generalise anything that could identify them. Describe the product in generic terms.' : 'AUDIENCE: the client. Address them directly where natural and keep a confident, professional tone. You may use their project details.'}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso: ' + custom : ''}
 ${context ? 'Extra instructions: ' + context : ''}
 
-${refine ? `CHANGE REQUEST: below is the plan as it currently stands, and the change the user wants. Apply the change and return the COMPLETE updated plan. Keep everything the change does not touch exactly as it is (same wording, same rows). Keep the section list and rules above. If the change asks for something that breaks a rule above (for example prices in a team version), do not do that part.
+${prefs && prefs.length ? `FOUNDER PREFERENCES (this founder's own habits, learned from their earlier edits). Follow them when they fit this plan, but never let them override the rules above about prices, client details or the section list:
+${prefs.map(p => '- ' + p).join('\n')}
+
+` : ''}${refine ? `CHANGE REQUEST: below is the plan as it currently stands, and the change the user wants. Apply the change and return the COMPLETE updated plan. Keep everything the change does not touch exactly as it is (same wording, same rows). Keep the section list and rules above. If the change asks for something that breaks a rule above (for example prices in a team version), do not do that part.
 Current plan (JSON):
 ${refine.plan}
 Change requested: "${refine.instruction}"
@@ -334,8 +337,8 @@ function scrubPlan(p, terms) {
   return { plan: walk(p), hit: [...hit] };
 }
 
-function buildPromptBase({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine }) {
-  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine });
+function buildPromptBase({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine, prefs }) {
+  if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine, prefs });
   if (mode === 'reply') {
     return `${REPLY_RULES}
 Tone: ${tone}.
@@ -640,6 +643,25 @@ app.post('/api/login', express.json({ limit: '4kb' }), (req, res) => {
   res.json({ user: u });
 });
 
+app.post('/api/learn', requireAuth, express.json({ limit: '8kb' }), async (req, res) => {
+  if (!ANTHROPIC_API_KEY) return fail(res, 500, 'ANTHROPIC_API_KEY is not set on the server');
+  const ins = typeof (req.body || {}).instruction === 'string' ? req.body.instruction.trim().slice(0, 600) : '';
+  if (!ins) return fail(res, 400, 'Nothing to learn from.');
+  const u = userLimit(req.user); if (!u.ok) return fail(res, 429, 'Hourly limit reached. Try again later.');
+  const prompt = `A founder asked an assistant to change a development plan. Turn the request into ONE short, general preference that could apply to their future plans.
+Rules: write it as an instruction ("Always...", "Use...", "Add..."); at most 140 characters; remove every client name, company name, product name, person name, place, and every specific price or number that belongs to one client or project (keep a general habit such as a percentage or the founder's own wording preference). If the request is only a one-off fix that makes no sense as a habit, return an empty rule.
+Request: "${ins.replace(/"/g, "'")}"
+Return ONLY JSON: {"rule": "..."}`;
+  try {
+    const r = await callClaude(prompt, { maxTokens: 300, timeout: 30000 });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return fail(res, 502, 'Could not work this out right now. Try again.');
+    const raw = (data.content || []).map(c => c.text || '').join('');
+    const parsed = parseModelJson(raw) || {};
+    const rule = typeof parsed.rule === 'string' ? parsed.rule.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    return res.json({ rule });
+  } catch (e) { return fail(res, 502, 'Could not work this out right now. Try again.'); }
+});
 app.post('/api/logout', (req, res) => { clearSession(req, res); res.json({ ok: true }); });
 
 app.get('/api/me', requireAuth, (req, res) => res.json({ user: req.user }));
@@ -710,6 +732,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
   }
   const clientName = typeof b.clientName === 'string' ? b.clientName.trim().slice(0, 60) : '';
   const tone = ['friendly', 'professional', 'brief'].includes(b.tone) ? { friendly: 'warm and friendly', professional: 'formal and professional', brief: 'very short and direct' }[b.tone] : 'professional but warm';
+  const prefs = mode === 'plan' && Array.isArray(b.prefs) ? b.prefs.filter(x => typeof x === 'string').map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200)).filter(Boolean).slice(0, 20) : [];
   let refine = null;
   if (mode === 'plan' && b.refine) {
     const ins = typeof b.refine.instruction === 'string' ? b.refine.instruction.trim().slice(0, 1200) : '';
@@ -718,7 +741,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     if (pj.length > 45000) return fail(res, 400, 'The plan is too long to edit this way.');
     refine = { instruction: ins.replace(/"/g, "'"), plan: pj };
   }
-  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine });
+  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine, prefs });
   const content = img
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];

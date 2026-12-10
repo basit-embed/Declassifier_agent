@@ -412,6 +412,13 @@
   .pchat-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
   .pchat-row{display:flex;gap:8px;align-items:flex-end}.pchat-row textarea{flex:1;height:44px;min-height:44px;resize:none;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;font-size:14px;max-height:120px}
   .pchat-foot{display:flex;gap:12px;align-items:center;margin-top:8px;font-size:12px;color:var(--text3);flex-wrap:wrap}
+  .pf-sub{font-size:13px;color:var(--text3);line-height:1.5}.pf-h{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--text3);font-weight:600;margin:16px 0 8px}
+  .pf-row{display:flex;gap:12px;flex-wrap:wrap}.pf-row label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--text2)}
+  .pf-row input,.pf-row select,.pf-add input,.pf-item input[type=text]{padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;font-size:14px}
+  .pf-item{display:flex;gap:8px;align-items:center;margin-bottom:6px}.pf-item input[type=text]{flex:1;min-width:0}.pf-item.off input[type=text]{opacity:.5}.pf-item button{background:none;border:0;color:var(--text3);cursor:pointer;font-size:18px;padding:0 6px}
+  .pf-add{display:flex;gap:8px;margin-top:8px}.pf-add input{flex:1}.pf-empty{font-size:13.5px;color:var(--text3);padding:6px 0}
+  .prof-note{font-size:12.5px;color:var(--text3);margin-top:8px}.prof-note a{color:var(--accent);cursor:pointer}
+  .pchat-log .rem{align-self:flex-start;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px}.pchat-log .rem input{padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;font-size:13px;min-width:260px}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -466,6 +473,7 @@
   </a>
   <div class="nav-right">
     <div class="api-indicator"><div class="dot"></div> Claude API</div>
+    <button class="nav-btn" id="prof-btn" onclick="openProf()">My profile</button>
     <button class="nav-btn" id="team-btn" style="display:none" onclick="openTeam()">Team</button>
     <div class="nav-pill" id="history-count">0 processed</div>
     <button class="logout-btn" onclick="doLogout()">Sign out</button>
@@ -587,6 +595,7 @@
             <div class="seg" id="plan-persona" role="group" aria-label="Specialist"><button class="on" data-v="software" onclick="planPick('persona',this)">Software / Web</button><button data-v="hardware" onclick="planPick('persona',this)">Hardware</button></div>
             <div class="seg" id="plan-aud" role="group" aria-label="Audience"><button class="on" data-v="team" onclick="planPick('aud',this)">For my team (cleaned)</button><button data-v="client" onclick="planPick('aud',this)">For the client</button></div>
             <button class="run-btn run" id="plan-btn" onclick="runPlan()" title="Alt+P" style="padding:9px 18px"><span id="plan-btn-label">Generate dev plan</span></button>
+            <div class="prof-note" id="prof-note"></div>
           </div>
           <div class="plan-secs"><div class="lbl2">Include in the plan</div><div class="chips" id="plan-secs"></div>
             <div class="plan-cur" id="plan-cur" style="display:none">Costing currency <select id="plan-currency"><option>USD</option><option>AED</option><option>PKR</option><option>EUR</option><option>GBP</option><option>INR</option></select> <label style="display:inline-flex;align-items:center;gap:6px">Your rate per hour <input id="plan-rate" type="number" min="0" step="any" inputmode="decimal" placeholder="optional" style="width:92px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit"></label> <span id="plan-cost-note">Costing is an estimate for the client, built from the plan's effort. Enter your hourly rate to price it with your own rate. If the brief states a budget, the plan is checked against it.</span></div>
@@ -702,6 +711,17 @@
     <div class="login-error" id="recovery-error"></div></div>
 </div>
 
+<div class="kbm" id="prof-modal" onclick="if(event.target===this)closeProf()"><div class="box" style="max-width:560px;width:calc(100% - 32px);max-height:88vh;overflow:auto">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:17px">My profile</b><button class="vault-btn" onclick="closeProf()">Close</button></div>
+  <p class="pf-sub">ClearPass uses this when it writes your dev plans, so they sound like you. It never contains client names, and it is never used for declassifying.</p>
+  <div class="pf-h">Defaults</div>
+  <div class="pf-row"><label>Hourly rate <input id="pf-rate" type="number" min="0" step="any" inputmode="decimal" placeholder="optional" onchange="profField()"></label><label>Currency <select id="pf-cur" onchange="profField()"></select></label><label>Usual specialist <select id="pf-persona" onchange="profField()"><option value="">No default</option><option value="software">Software / Web</option><option value="hardware">Hardware</option></select></label></div>
+  <div class="pf-h">What ClearPass has learned about how you work</div>
+  <div id="pf-list"></div>
+  <div class="pf-add"><input id="pf-new" maxlength="160" placeholder="Add your own, e.g. Always add 15% contingency to costing" onkeydown="if(event.key==='Enter')profAdd()"><button class="vault-btn" onclick="profAdd()">Add</button></div>
+  <p class="pf-sub" style="margin-top:12px">After you change a plan with the box under it, press "Remember this" to teach ClearPass the habit. Switch a preference off any time without deleting it.</p>
+  <div style="margin-top:14px"><button class="vault-btn" onclick="profReset()">Reset my profile</button></div>
+</div></div>
 <div class="kbm" id="kb-modal" onclick="if(event.target===this)closeKb()"><div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:16px">Keyboard shortcuts</b><span class="kbd">Esc</span></div>
 <div class="kbrow"><span>Declassify</span><span><span class="kbd">Ctrl</span><span class="kbd">Enter</span></span></div>
 <div class="kbrow"><span>Copy the clean result</span><span><span class="kbd">Alt</span><span class="kbd">C</span></span></div>
@@ -928,7 +948,7 @@ function showApp() {
   loadHistory();
   vaultLoad();
   applyTeamUi();
-  loadProjects(); guideShow();
+  loadProjects(); guideShow(); profLoad();
   try { document.getElementById('strict-on').checked = localStorage.getItem('cp_strict')==='1'; } catch(e) {}
   syncStrict(); setMode(mode);
 }
@@ -1524,7 +1544,7 @@ async function runAgent(opts) {
 // ── DEV PLAN (uses the same message as context) ──
 let planAbort = null, planPrev = null;
 function pcReset() { planPrev = null; document.getElementById('pc-log').innerHTML = ''; document.getElementById('pc-undo').style.display = 'none'; document.getElementById('pc-chips').style.display = ''; }
-function pcLog(t) { const l = document.getElementById('pc-log'); l.insertAdjacentHTML('beforeend', `<div class="me">${escHtml(t)}</div><div class="ok">✓ Plan updated</div>`); document.getElementById('pc-undo').style.display = ''; document.getElementById('pc-chips').style.display = 'none'; document.getElementById('pc-input').value = ''; }
+function pcLog(t) { const l = document.getElementById('pc-log'); pcInstr.push(t); const i = pcInstr.length - 1; l.insertAdjacentHTML('beforeend', `<div class="me">${escHtml(t)}</div><div class="ok">✓ Plan updated</div><div class="rem"><button class="action-btn" onclick="pcRemember(${i},this)">Remember this for future plans</button></div>`); document.getElementById('pc-undo').style.display = ''; document.getElementById('pc-chips').style.display = 'none'; document.getElementById('pc-input').value = ''; }
 function pcSuggest(b) { document.getElementById('pc-input').value = b.textContent; pcSend(); }
 async function pcSend() { const v = document.getElementById('pc-input').value.trim(); if (!v) { document.getElementById('pc-input').focus(); return; } if (planAbort) { toast('Wait for the current update to finish'); return; } await runPlan(v); }
 function pcUndo() { if (!planPrev) return; planObj = planPrev.obj; planText = planPrev.text; planPrev = null;
@@ -1620,7 +1640,7 @@ async function runPlan(refine) {
     sections: [...planSecs], currency: document.getElementById('plan-currency').value, rate: parseFloat(document.getElementById('plan-rate').value) || 0,
     clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
-  payload.stream = true;
+  payload.stream = true; payload.prefs = profPrefs();
   if (refine) { if (!planObj) { toast('Generate the plan first'); btn.disabled=false; lab.textContent='Generate dev plan'; return; } payload.refine = { instruction: refine, plan: planObj }; payload.sections = [...new Set([...payload.sections.filter(k=>!(planOpt.aud==='team'&&k==='costing')), ...(planObj.sections||[]).map(x=>x.key)])]; } else { pcReset(); }
   const order = ['objectives','scope','phases','timeline','team','costing','components','certification','risks','assumptions'].filter(k=>planSecs.has(k) && !(planOpt.aud==='team'&&k==='costing'));
   const lbl = Object.fromEntries(PLAN_SECS.map(s=>[s[0],s[1]])); lbl.overview='Overview';
@@ -1725,7 +1745,7 @@ function palPick(i) { const x = palItems[i]; if (!x) return; closePal();
 function newMessage() { document.getElementById('output-wrap').classList.remove('show'); const ta=document.getElementById('msg-input'); ta.value=''; removeImage(); srcFile=null; scan(); window.scrollTo({top:0,behavior:'smooth'}); ta.focus(); }
 document.addEventListener('keydown', e=>{
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target&&e.target.tagName)||'');
-  if (e.key==='Escape') { closeKb(); closePal(); return; }
+  if (e.key==='Escape') { closeKb(); closePal(); closeProf(); return; }
   if (!document.getElementById('app-screen').classList.contains('visible')) return;
   if (document.getElementById('pal-modal').classList.contains('open')) {
     if (e.key==='ArrowDown') { e.preventDefault(); palIdx=Math.min(palIdx+1,palItems.length-1); palRender(); }
@@ -1743,6 +1763,65 @@ document.addEventListener('keydown', e=>{
   }
   if (e.key==='?' && !typing) { e.preventDefault(); openKb(); }
 });
+
+
+// ── v10: founder profile (learns your habits for dev plans) ──
+let PROFILE = { rate:'', currency:'', persona:'', lessons:[] };
+function profNorm(p) { p = p && typeof p === 'object' ? p : {};
+  return { rate: p.rate && +p.rate > 0 ? String(+p.rate) : '', currency: typeof p.currency === 'string' ? p.currency.slice(0,5) : '', persona: p.persona === 'software' || p.persona === 'hardware' ? p.persona : '',
+    lessons: (Array.isArray(p.lessons) ? p.lessons : []).filter(l => l && typeof l.t === 'string' && l.t.trim()).slice(0, 30).map((l,i) => ({ id: String(l.id || ('l' + Date.now() + i)), t: l.t.trim().slice(0,160), on: l.on !== false })) }; }
+async function profLoad() {
+  try {
+    let p = null;
+    if (teamMode) { const { data } = await SB.auth.getUser(); p = data && data.user && data.user.user_metadata && data.user.user_metadata.clearpass_profile; }
+    else p = JSON.parse(localStorage.getItem('cp_profile') || 'null');
+    if (p) PROFILE = profNorm(p);
+  } catch(e) {}
+  profApply(); profNote();
+}
+async function profSave() {
+  try { if (teamMode) { const { error } = await SB.auth.updateUser({ data: { clearpass_profile: PROFILE } }); if (error) throw error; } else localStorage.setItem('cp_profile', JSON.stringify(PROFILE)); }
+  catch(e) { toast('Could not save your profile. Try again.'); }
+  profNote();
+}
+function profApply() {
+  const r = document.getElementById('plan-rate'); if (r && !r.value && PROFILE.rate) r.value = PROFILE.rate;
+  const c = document.getElementById('plan-currency'); if (c && PROFILE.currency && [...c.options].some(o => o.value === PROFILE.currency)) c.value = PROFILE.currency;
+  if (PROFILE.persona) { const b = document.querySelector('#plan-persona button[data-v="' + PROFILE.persona + '"]'); if (b && !b.classList.contains('on')) planPick('persona', b); }
+}
+function profPrefs() { return PROFILE.lessons.filter(l => l.on).map(l => l.t); }
+function profNote() { const n = profPrefs().length, el = document.getElementById('prof-note'); if (!el) return;
+  el.innerHTML = n ? `Writing in your style: using ${n} of your preferences · <a onclick="openProf()">manage</a>` : `<a onclick="openProf()">My profile</a>: teach ClearPass how you like your plans written.`; }
+function openProf() {
+  const cs = document.getElementById('pf-cur'); if (!cs.options.length) cs.innerHTML = '<option value="">Default</option>' + [...document.getElementById('plan-currency').options].map(o => `<option value="${o.value}">${o.textContent}</option>`).join('');
+  document.getElementById('pf-rate').value = PROFILE.rate; cs.value = PROFILE.currency; document.getElementById('pf-persona').value = PROFILE.persona;
+  profRender(); document.getElementById('prof-modal').classList.add('open'); }
+function closeProf() { document.getElementById('prof-modal').classList.remove('open'); }
+function profField() { PROFILE.rate = parseFloat(document.getElementById('pf-rate').value) > 0 ? String(parseFloat(document.getElementById('pf-rate').value)) : ''; PROFILE.currency = document.getElementById('pf-cur').value; PROFILE.persona = document.getElementById('pf-persona').value; document.getElementById('plan-rate').value = PROFILE.rate; profApply(); profSave(); }
+function profRender() {
+  const el = document.getElementById('pf-list');
+  el.innerHTML = PROFILE.lessons.length ? PROFILE.lessons.map(l => `<div class="pf-item ${l.on?'':'off'}"><input type="checkbox" ${l.on?'checked':''} onchange="profToggle('${l.id}',this.checked)" aria-label="Use this preference"><input type="text" value="${escHtml(l.t).replace(/"/g,'&quot;')}" maxlength="160" onchange="profEdit('${l.id}',this.value)"><button onclick="profDel('${l.id}')" aria-label="Delete" title="Delete">×</button></div>`).join('') : '<div class="pf-empty">Nothing learned yet. Change a plan, then press "Remember this", or add a habit below.</div>';
+}
+function profToggle(id, on) { const l = PROFILE.lessons.find(x => x.id === id); if (l) { l.on = on; profSave(); profRender(); } }
+function profEdit(id, v) { const l = PROFILE.lessons.find(x => x.id === id); if (!l) return; v = v.trim().slice(0,160); if (!v) { profDel(id); return; } l.t = v; profSave(); }
+function profDel(id) { PROFILE.lessons = PROFILE.lessons.filter(x => x.id !== id); profSave(); profRender(); }
+function profAdd(text) { const inp = document.getElementById('pf-new'); const v = (typeof text === 'string' ? text : inp.value).trim().slice(0,160); if (!v) return;
+  if (PROFILE.lessons.length >= 30) { toast('You have 30 preferences already. Delete one first.'); return; }
+  if (PROFILE.lessons.some(l => l.t.toLowerCase() === v.toLowerCase())) { toast('You already have that one.'); return; }
+  PROFILE.lessons.push({ id: 'l' + Date.now(), t: v, on: true }); if (typeof text !== 'string') inp.value = ''; profSave(); profRender(); }
+function profReset() { if (!confirm('Delete all your preferences and defaults?')) return; PROFILE = { rate:'', currency:'', persona:'', lessons:[] }; profSave(); openProf(); }
+let pcInstr = [];
+async function pcRemember(i, btn) {
+  const t = pcInstr[i]; if (!t) return; btn.disabled = true; const old = btn.textContent; btn.textContent = 'Working it out…';
+  try {
+    const res = await api('/api/learn', { method:'POST', headers:jsonHdr, body: JSON.stringify({ instruction: t }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { toast((d.error && d.error.message) || 'Could not work this out. Try again.'); btn.disabled = false; btn.textContent = old; return; }
+    if (!d.rule) { toast('That looks like a one-off change, so nothing was saved. You can still add a habit by hand in My profile.', 6000); btn.textContent = 'One-off change'; return; }
+    const box = btn.parentNode; box.innerHTML = `<input type="text" value="${escHtml(d.rule).replace(/"/g,'&quot;')}" maxlength="160" aria-label="Preference to remember"> <button class="action-btn" onclick="pcSaveRule(this)">Save to my profile</button> <button class="action-btn" onclick="this.parentNode.remove()">Skip</button>`;
+  } catch(e) { toast('Could not work this out. Try again.'); btn.disabled = false; btn.textContent = old; }
+}
+function pcSaveRule(b) { const v = b.parentNode.querySelector('input').value; profAdd(v); b.parentNode.innerHTML = '<span class="ok" style="color:var(--green)">✓ Saved to your profile</span>'; toast('Saved. Future plans will follow it.'); }
 
 // ── REVIEW (F) ──
 let rv = { items: [], keep: new Set(), extra: [], dirty: false };

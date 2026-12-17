@@ -425,6 +425,14 @@
   .pf-add{display:flex;gap:8px;margin-top:8px}.pf-add input{flex:1}.pf-empty{font-size:13.5px;color:var(--text3);padding:6px 0}
   .prof-note{font-size:12.5px;color:var(--text3);margin-top:8px}.prof-note a{color:var(--accent);cursor:pointer}
   .pchat-log .rem{align-self:flex-start;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12.5px}.pchat-log .rem input{padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;font-size:13px;min-width:260px}
+  .reid{border:1px solid var(--border);background:var(--surface2);border-radius:12px;padding:14px 16px;margin:12px 0}
+  .reid-top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.reid-top b{font-size:14.5px}.reid-sub{font-size:12.5px;color:var(--text3);margin-top:2px;max-width:520px}
+  .reid-res{display:none;margin-top:12px}.reid-res.show{display:block}
+  .reid-badge{display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px;padding:4px 12px;border-radius:99px;border:1px solid}
+  .reid-badge.low{color:var(--green);border-color:rgba(53,197,138,.4);background:rgba(53,197,138,.1)}.reid-badge.medium{color:#f0b429;border-color:rgba(240,180,41,.4);background:rgba(240,180,41,.1)}.reid-badge.high{color:var(--red);border-color:rgba(232,92,92,.4);background:rgba(232,92,92,.1)}
+  .reid-sum{font-size:14px;color:var(--text2);margin:10px 0}
+  .reid-clue{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--border)}.reid-clue input{margin-top:4px;flex:none}.reid-clue q{display:block;font-size:13.5px;color:var(--text);quotes:none;background:rgba(232,92,92,.15);border-radius:4px;padding:1px 5px;width:fit-content;max-width:100%;overflow-wrap:anywhere}.reid-clue small{display:block;color:var(--text3);font-size:12.5px;margin-top:3px}
+  .reid-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .history-section{margin-top:2rem}
   #vault-editor{position:fixed;z-index:950;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:1.25rem;margin:0;box-shadow:0 0 0 100vmax rgba(0,0,0,.6)}
   #vault-editor h3{font-size:15px;margin-bottom:10px}
@@ -591,6 +599,10 @@
         <div class="risk-box" id="risk-box"><b>Check before you send</b><ul id="risk-list"></ul></div>
         <div class="output-section-label" id="clean-label">✅ Ready to send</div>
         <div class="message-box" id="output-clean" style="border-color:rgba(61,186,126,0.3);"></div>
+        <div class="reid" id="reid-box">
+          <div class="reid-top"><div><b>Could they find the client?</b><div class="reid-sub" id="reid-sub">Tests this clean text like a determined stranger would, using only what is written here.</div></div><button class="action-btn" id="reid-btn" onclick="reidRun()">Run the check</button></div>
+          <div class="reid-res" id="reid-res"></div>
+        </div>
         <div class="ask-box" id="ask-box" style="margin-top:1rem"><b>Ask your client before assigning (not part of the brief)</b><ul id="ask-list"></ul></div>
         <div class="cta" id="plan-cta"><div><b>Need a development plan for this?</b><br><span>Uses the message above. Nothing to paste again.</span></div><button class="run-btn run" style="padding:9px 18px" onclick="setTab('plan')">Open dev plan</button></div>
         </div>
@@ -1830,6 +1842,46 @@ async function pcRemember(i, btn) {
 }
 function pcSaveRule(b) { const v = b.parentNode.querySelector('input').value; profAdd(v); b.parentNode.innerHTML = '<span class="ok" style="color:var(--green)">✓ Saved to your profile</span>'; toast('Saved. Future plans will follow it.'); }
 
+
+// ── v11: "Could they find the client?" check ──
+let reidQuotes = [];
+function reidReset() { const r = document.getElementById('reid-res'); r.className = 'reid-res'; r.innerHTML = ''; const b = document.getElementById('reid-btn'); b.disabled = false; b.textContent = 'Run the check'; reidQuotes = []; }
+async function reidRun() {
+  if (!currentOutput) return; const txt = (currentOutput.clean_message || currentOutput.declassified_message || '').trim();
+  if (!txt) { toast('There is no text to check.'); return; }
+  const btn = document.getElementById('reid-btn'), res = document.getElementById('reid-res'); btn.disabled = true; btn.textContent = 'Checking…';
+  res.className = 'reid-res show'; res.innerHTML = '<div class="reid-sum">Looking for anything that could lead back to the client. About 10 seconds.</div>';
+  try {
+    const r = await api('/api/reid', { method:'POST', headers:jsonHdr, body: JSON.stringify({ text: txt }) });
+    if (r.status === 401) { sessionExpired(); return; }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { res.className = 'reid-res'; res.innerHTML = ''; toast((d.error && (d.error.message || d.error)) || 'The check failed. Try again.', 7000); btn.disabled = false; btn.textContent = 'Run the check'; return; }
+    reidShow(d);
+  } catch(e) { res.className = 'reid-res'; res.innerHTML = ''; toast('The check failed. Try again.'); btn.disabled = false; btn.textContent = 'Run the check'; }
+}
+function reidShow(d) {
+  const res = document.getElementById('reid-res'), btn = document.getElementById('reid-btn');
+  const label = { low:'Low risk', medium:'Medium risk', high:'High risk' }[d.risk] || 'Low risk';
+  const icon = d.risk === 'low' ? '✓' : '⚠';
+  const clues = Array.isArray(d.clues) ? d.clues : [];
+  let html = `<span class="reid-badge ${d.risk}">${icon} ${label}</span>`;
+  html += `<div class="reid-sum">${escHtml(d.summary || (clues.length ? 'These details could help someone work out who the client is.' : 'Nothing in this text should help anyone find the client.'))}</div>`;
+  if (clues.length) {
+    html += clues.map((c,i) => `<label class="reid-clue"><input type="checkbox" checked data-q="${i}"><span><q>${escHtml(c.quote)}</q><small>${escHtml(c.why || '')}</small></span></label>`).join('');
+    html += `<div class="reid-act"><button class="action-btn copy-primary" onclick="reidFix()" ${lastSource ? '' : 'disabled title="The original text is not available"'}>Remove the ticked clues</button><button class="action-btn" onclick="reidRun()">Check again</button></div>`;
+    reidQuotes = clues.map(c => c.quote);
+  } else { html += `<div class="reid-act"><button class="action-btn" onclick="reidRun()">Check again</button></div>`; reidQuotes = []; }
+  html += '<div class="reid-sub" style="margin-top:10px">This is an AI second opinion on the clean text. It can miss things, so read the result once before you send it.</div>';
+  res.innerHTML = html; res.className = 'reid-res show'; btn.disabled = false; btn.textContent = 'Run again';
+}
+async function reidFix() {
+  const picked = [...document.querySelectorAll('#reid-res input[data-q]:checked')].map(i => reidQuotes[+i.dataset.q]).filter(Boolean);
+  if (!picked.length) { toast('Tick at least one clue to remove.'); return; }
+  if (!lastSource) { toast('The original text is not available. Use the Review tab.'); return; }
+  const m = mode; mode = (currentOutput && currentOutput._mode) || mode;
+  try { await runAgent({ extra: picked, reuse: true }); toast('Clues removed. Run the check again to confirm.', 5000); } finally { mode = m; }
+}
+
 // ── REVIEW (F) ──
 let rv = { items: [], keep: new Set(), extra: [], dirty: false };
 function toggleReview() { buildReview(); setTab('review'); }
@@ -1894,7 +1946,7 @@ function renderOutput(d) {
     }</tbody></table>`;
   }
   const reply = d._mode==='reply';
-  setTab('clean'); showCopyWarning(d);
+  setTab('clean'); showCopyWarning(d); reidReset(); document.getElementById('reid-box').style.display = (d._mode==='reply' || d._mode==='plan') ? 'none' : '';
   ['tab-plan','tab-details','tab-review'].forEach(id=>document.getElementById(id).style.display = reply ? 'none' : '');
   document.getElementById('tab-review').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('plan-cta').style.display = (reply || !lastSource) ? 'none' : '';

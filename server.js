@@ -382,11 +382,37 @@ ${text}
 ${schema}`;
 }
 
+function repairJson(t) {
+  // fixes the usual mistakes models make in long JSON: raw line breaks and unescaped quotes inside strings, trailing commas
+  let out = '', inStr = false, esc = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (!inStr) { if (ch === '"') inStr = true; out += ch; continue; }
+    if (esc) { out += ch; esc = false; continue; }
+    if (ch === '\\') { out += ch; esc = true; continue; }
+    if (ch === '"') {
+      let j = i + 1; while (j < t.length && /\s/.test(t[j])) j++;
+      if (j >= t.length || ',}]:'.includes(t[j])) { inStr = false; out += ch; } else out += '\\"';
+      continue;
+    }
+    if (ch === '\n') { out += '\\n'; continue; }
+    if (ch === '\r') continue;
+    if (ch === '\t') { out += '\\t'; continue; }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
 function parseModelJson(raw) {
   let t = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   try { return JSON.parse(t); } catch { /* fall through */ }
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through */ } }
+  const body = a >= 0 && b > a ? t.slice(a, b + 1) : t;
+  if (body !== t) { try { return JSON.parse(body); } catch { /* fall through */ } }
+  const fixed = repairJson(body);
+  try { return JSON.parse(fixed); } catch { /* fall through */ }
+  // last resort: pull out the clean text so the person still gets something to review
+  const m = fixed.match(/"clean_message"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (m) { try { const cm = JSON.parse('"' + m[1] + '"'); if (cm.trim()) return { clean_message: cm, redacted_items: [], summary_for_team: '', residual_risks: ['The AI reply was only partly readable. Read this text carefully before you send it.'], questions_for_client: [], sensitivity_level: 'medium' }; } catch { /* fall through */ } }
   return null;
 }
 
@@ -838,8 +864,15 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
         }
       } finally { clearTimeout(timer); }
     } else {
-      const r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
-      const data = await r.json().catch(() => ({}));
+      const NOTE = 'Your previous reply could not be parsed. Reply again with ONLY one valid JSON object. Escape every double quote inside a string as \\" and write line breaks inside strings as \\n. No text before or after the JSON.';
+      let r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
+      let data = await r.json().catch(() => ({}));
+      if (r.ok && data.stop_reason !== 'max_tokens' && !parseModelJson((data.content || []).map(c => c.text || '').join(''))) {
+        console.error('Unreadable AI reply, retrying once:', (data.content || []).map(c => c.text || '').join('').slice(0, 200));
+        const again = Array.isArray(content) ? content.concat([{ type: 'text', text: NOTE }]) : content + '\n\n' + NOTE;
+        r = await callClaude(again, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
+        data = await r.json().catch(() => ({}));
+      }
       if (!r.ok) {
         console.error('Anthropic error', r.status, JSON.stringify(data));
         if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');

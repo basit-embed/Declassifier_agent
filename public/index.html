@@ -1323,10 +1323,11 @@ async function loadDocFile(file) {
       if (n.endsWith('.pdf') && file.size <= 5*1024*1024) { await loadImageFile(file, true); toast('Scanned PDF: no text found, so the PDF itself will be sent to the AI to read. Press Declassify.', 8000); return; }
       toast('No readable text found, or the scan is over 5 MB. Try a screenshot of the page instead.', 9000); return;
     }
-    const MAX = 12000, cut = t.length > MAX;
+    const MAX = 70000, cut = t.length > MAX;
     if (cut) t = t.slice(0, MAX);
     removeImage(); document.getElementById('msg-input').value = t; srcFile = /\.(pdf|docx)$/i.test(n) ? file : null; scan();
-    toast(cut ? 'File is long, so only the first 12,000 characters were loaded. Split it and run the rest separately.' : 'File loaded. Review it, then press Declassify.', cut ? 9000 : 3500);
+    const np = t.length > 11500 ? splitParts(t).length : 1;
+    toast(cut ? 'This file is very long, so only the first 70,000 characters were loaded. Run the rest separately.' : np > 1 ? `Long file loaded (${t.length.toLocaleString()} characters). It will be cleaned in ${np} parts. Review it, then press Declassify.` : 'File loaded. Review it, then press Declassify.', cut || np > 1 ? 9000 : 3500);
   } catch (e) { console.error(e); toast(e.message || 'Could not read that file', 8000); }
 }
 function loadAnyFile(f) { if (!f) return; if (/^image\//.test(f.type)) loadImageFile(f); else if (/\.(pdf|docx|txt|md|csv)$/i.test(f.name)) loadDocFile(f); else toast('Use a PDF, Word (.docx), text file or screenshot'); }
@@ -1477,6 +1478,7 @@ async function projectLinkClient() {
 }
 async function saveToProject(kind, title, content, meta) {
   if (!PROJ.active || !content || !content.trim()) return;
+  content = content.slice(0, 40000);
   try { const x = await PStore.add(PROJ.active, { kind, title: title.slice(0,120), content, meta: meta||{} }); PROJ.items.unshift(x); renderProjectItems();
     const p = PROJ.list.find(q=>q.id===PROJ.active); toast('Saved to ' + (p?p.name:'project')); } catch(e) { toast('Could not save to the project: ' + e.message, 7000); }
 }
@@ -1498,6 +1500,56 @@ function pvCopy() { if (!PROJ.viewing) return; const po = parsePlanContent(PROJ.
 function pvExport(fn) { const x = PROJ.viewing; if (!x) return; const po = x.kind==='plan' ? parsePlanContent(x.content) : null; if (po) { (fn===downloadPdf ? planDownloadPdf : fn===downloadWord ? planDownloadWord : planDownloadTxt)(po); return; } const prev=currentOutput; currentOutput={ clean_message:x.content, _mode:x.kind==='plan'?'plan':(x.kind==='brief'?'brief':'msg') }; try { fn(); } finally { currentOutput=prev; } }
 async function pvDelete() { const x = PROJ.viewing; if (!x || !confirm('Delete this saved item?')) return;
   try { await PStore.del(PROJ.active, x.id); PROJ.items = PROJ.items.filter(i=>i.id!==x.id); pvClose(); renderProjectItems(); } catch(e) { toast(e.message, 7000); } }
+
+
+// ── long documents: clean in parts, then merge ──
+function splitParts(text, target) {
+  target = target || 9000; const paras = text.split(/\n{2,}/), parts = []; let cur = '';
+  const push = s => { if (s.trim()) parts.push(s.trim()); };
+  const pieces = [];
+  paras.forEach(p => { if (p.length <= target * 1.2) pieces.push(p); else { let rest = p; while (rest.length > target * 1.2) { let cut = Math.max(rest.lastIndexOf('\n', target), rest.lastIndexOf('. ', target)); if (cut < target * 0.4) cut = target; pieces.push(rest.slice(0, cut + 1)); rest = rest.slice(cut + 1); } pieces.push(rest); } });
+  pieces.forEach(p => { if (cur && (cur.length + p.length + 2) > target) { push(cur); cur = p; } else cur = cur ? cur + '\n\n' + p : p; });
+  push(cur); return parts;
+}
+async function postDeclassify(payload) {
+  let timer; const timeout = new Promise((_,rej)=>{ timer = setTimeout(()=>rej(new Error('TIMEOUT')), 170000); });
+  const res = await Promise.race([timeout, api('/api/declassify', { method:'POST', headers:jsonHdr, body: JSON.stringify(payload) })]);
+  clearTimeout(timer);
+  const rawText = await res.text(); let data;
+  try { data = JSON.parse(rawText); }
+  catch (e) {
+    toast(/^\s*</.test(rawText)
+      ? 'The server sent back a web page instead of data (status '+res.status+'). It may still be starting up, so wait a minute and retry.'
+      : 'Unexpected reply from the server (status '+res.status+'): '+rawText.slice(0,120), 12000);
+    return null;
+  }
+  if (res.status === 401) { sessionExpired(); return null; }
+  if (data.error || !res.ok) { const m = data.error && (data.error.message || (typeof data.error==='string' ? data.error : JSON.stringify(data.error))); toast(m || ('Server error ('+res.status+')'), 9000); return null; }
+  return data;
+}
+async function runParts(payload, parts, lab) {
+  toast(`Long text: cleaning it in ${parts.length} parts. Keep this tab open.`, 6000);
+  const results = []; let carry = (payload.extra || []).slice(), seen = new Set(carry.map(x => x.toLowerCase()));
+  for (let i = 0; i < parts.length; i++) {
+    lab.textContent = `Part ${i+1} of ${parts.length}…`; wkStep(i === 0 ? 1 : 2);
+    const data = await postDeclassify({ ...payload, text: parts[i], extra: carry.slice(0, 40) });
+    if (!data) { if (results.length) toast(`Stopped at part ${i+1} of ${parts.length}, so nothing was merged. Try again.`, 9000); return null; }
+    results.push(data.result);
+    (data.result.redacted_items || []).forEach(r => { const o = (r.original || '').trim(); if (o.length >= 3 && o.length <= 100 && !/\n/.test(o) && !seen.has(o.toLowerCase())) { seen.add(o.toLowerCase()); carry.push(o); } });
+  }
+  const rank = { low:0, medium:1, high:2 }, uniq = a => [...new Set(a.filter(Boolean))], items = [], ik = new Set();
+  results.forEach(r => (r.redacted_items || []).forEach(x => { const k = (x.original||'') + '|' + (x.token||''); if (!ik.has(k)) { ik.add(k); items.push(x); } }));
+  const out = {
+    clean_message: results.map(r => r.clean_message || '').filter(Boolean).join('\n\n'),
+    redacted_items: items, redact_count: items.length,
+    summary_for_team: results.map(r => r.summary_for_team || '').filter(Boolean).join('\n\n'),
+    residual_risks: uniq(results.flatMap(r => r.residual_risks || [])),
+    questions_for_client: uniq(results.flatMap(r => r.questions_for_client || [])),
+    sensitivity_level: results.reduce((m, r) => rank[r.sensitivity_level] > rank[m] ? r.sensitivity_level : m, 'low')
+  };
+  if (results.every(r => r.declassified_message)) out.declassified_message = results.map(r => r.declassified_message).join('\n\n');
+  return out;
+}
 
 // ── RUN ──
 function wkStep(n){ [1,2,3].forEach(i=>{ const e=document.getElementById('wk'+i); e.className = i<n?'done':i===n?'cur':''; }); }
@@ -1531,20 +1583,12 @@ async function runAgent(opts) {
   const wk = document.getElementById('working'); wk.classList.add('show'); wkStep(1);
   const t1 = setTimeout(()=>wkStep(2), 1500), t2 = setTimeout(()=>wkStep(3), 5000);
   try {
-    let timer; const timeout = new Promise((_,rej)=>{ timer = setTimeout(()=>rej(new Error('TIMEOUT')), 170000); });
-    const res = await Promise.race([timeout, api('/api/declassify', { method:'POST', headers:jsonHdr, body: JSON.stringify(payload) })]);
-    clearTimeout(timer);
-    const rawText = await res.text(); let data;
-    try { data = JSON.parse(rawText); }
-    catch (e) {
-      toast(/^\s*</.test(rawText)
-        ? 'The server sent back a web page instead of data (status '+res.status+'). It may still be starting up, so wait a minute and retry.'
-        : 'Unexpected reply from the server (status '+res.status+'): '+rawText.slice(0,120), 12000);
-      return;
-    }
-    if (res.status === 401) { sessionExpired(); return; }
-    if (data.error || !res.ok) { const m = data.error && (data.error.message || (typeof data.error==='string' ? data.error : JSON.stringify(data.error))); toast(m || ('Server error ('+res.status+')'), 9000); return; }
-    const parsed = data.result; parsed._mode = mode;
+    let parsed;
+    const parts = (mode!=='reply' && payload.text && payload.text.length > 11500) ? splitParts(payload.text) : null;
+    if (parts && parts.length > 8) { toast('That text is too long (over about 70,000 characters). Split it and run the parts separately.', 8000); return; }
+    if (parts && parts.length > 1) { parsed = await runParts(payload, parts, lab); if (!parsed) return; }
+    else { const data = await postDeclassify(payload); if (!data) return; parsed = data.result; }
+    parsed._mode = mode;
     if (mode!=='reply' && !parsed.declassified_message && lastSource) {
       let t = lastSource;
       (parsed.redacted_items||[]).filter(r=>r.original).sort((a,b)=>b.original.length-a.original.length).forEach(r=>{ t = t.split(r.original).join(r.token||'[REDACTED]'); });
@@ -1654,6 +1698,7 @@ async function runPlan(refine) {
   if (refine && typeof refine !== 'string') refine = '';
   if (!lastSource) { toast('The original message is not available. Paste it again and run Declassify first.', 6000); return; }
   const btn=document.getElementById('plan-btn'), lab=document.getElementById('plan-btn-label'); btn.disabled=true; lab.textContent='Writing the plan…';
+  if (lastSource.length > 12000) toast('Your document is long, so the plan is based on its first 12,000 characters.', 6000);
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
     custom: document.getElementById('custom-rules').value.trim(), context: document.getElementById('team-context').value.trim(),
     sections: [...planSecs], currency: document.getElementById('plan-currency').value, rate: parseFloat(document.getElementById('plan-rate').value) || 0,
@@ -2056,7 +2101,7 @@ function downloadLog() {
 function saveHistory(d) {
   const entry = { id:Date.now(), time:new Date().toLocaleString(), preview:(d.declassified_message||'').slice(0,80), sensitivity:d.sensitivity_level, count:(d.redacted_items||[]).length, data:d };
   history.unshift(entry); if (history.length>10) history.pop();
-  localStorage.setItem('cp_history', JSON.stringify(history));
+  try { localStorage.setItem('cp_history', JSON.stringify(history)); } catch(e) { try { history = history.slice(0, 2); localStorage.setItem('cp_history', JSON.stringify(history)); } catch(e2) {} }
   renderHistory();
 }
 function loadHistory() {

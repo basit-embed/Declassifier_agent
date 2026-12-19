@@ -211,6 +211,19 @@ const MSG_SCHEMA_IMAGE = `Return ONLY this JSON (no markdown):
   "redact_count": 3
 }`;
 
+const MSG_SCHEMA_PDF = `Return ONLY this JSON (no markdown):
+{
+  "clean_message": "the COMPLETE cleaned document as plain text, in reading order, page by page, keeping headings, lists and table rows. Everything that identifies the client is removed or replaced by neutral wording (the client, their company). Nothing else is changed or summarised.",
+  "redacted_items": [{"category": "client_name|company|product_name|logo|contact|budget|etc", "original": "the exact text as it appears on the page", "token": "[REDACTED: CATEGORY]"}],
+  "summary_for_team": "1-2 sentence plain task summary with zero sensitive information",
+  "sensitivity_level": "low|medium|high",
+  "redact_count": 3
+}`;
+const PDF_RULES = `
+You are given the actual PDF, so you can see every page, including logos, headers, footers, cover pages, tables and images.
+List EVERY place where the client appears, in redacted_items with the exact visible text: company names, brand and product names built on the client name (for example if the client is "AcmeFlow" then "AcmeYard" is also theirs), names of people, emails, phones, addresses, websites, logos (use the words inside the logo, for example "AcmeFlow"), prepared-by lines, watermarks, headers and footers, and the client's name inside any table or picture. Check every page, not just the first. List each different spelling separately.
+Keep the dates, version, status and all technical content unless it falls under a category to redact. Do not add notes.`;
+
 const POACH_RULES = `
 ANTI-POACHING MODE. The reader must not be able to find or contact this client directly. Also remove or generalize: the names of platforms and marketplaces (Upwork, Fiverr, LinkedIn and similar), job, contract, proposal and invoice IDs, profile names and handles, links of any kind, hourly rates and payment terms, and any distinctive phrase, product description, slogan or unusual detail that could be typed into a search engine to find the client. Also generalize combinations such as industry + city + company size. Keep the task itself fully usable.`;
 
@@ -337,7 +350,7 @@ function scrubPlan(p, terms) {
   return { plan: walk(p), hit: [...hit] };
 }
 
-function buildPromptBase({ mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine, prefs }) {
+function buildPromptBase({ isPdf, mode, text, hasImage, tags, custom, context, terms, clientName, tone, strict, rules, persona, audience, sections, currency, rate, refine, prefs }) {
   if (mode === 'plan') return planPrompt({ text, persona, audience, terms, rules, custom, context, sections, currency, rate, refine, prefs });
   if (mode === 'reply') {
     return `${REPLY_RULES}
@@ -362,6 +375,13 @@ Return ONLY this JSON (no markdown):
 ${context ? 'Context about the freelancer or team: ' + context : ''}${body}
 
 ${BRIEF_SCHEMA}`;
+  }
+  if (hasImage && isPdf) {
+    return `Declassify the attached PDF document. Redact: ${tags.join(', ')}${strict ? POACH_RULES : ''}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso redact: ' + custom : ''}.
+${PDF_RULES}
+${context ? 'Team context: ' + context : ''}
+
+${MSG_SCHEMA_PDF}`;
   }
   if (hasImage) {
     return `Read all text in this attached image or document then declassify it. Redact: ${tags.join(', ')}${strict ? POACH_RULES : ''}${termsLine(terms)}${rulesLine(rules)}${custom ? '\nAlso redact: ' + custom : ''}.
@@ -813,7 +833,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     if (pj.length > 45000) return fail(res, 400, 'The plan is too long to edit this way.');
     refine = { instruction: ins.replace(/"/g, "'"), plan: pj };
   }
-  const prompt = buildPrompt({ mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine, prefs });
+  const prompt = buildPrompt({ isPdf: !!img && img.media_type === 'application/pdf', mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine, prefs });
   const content = img
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];
@@ -865,12 +885,12 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
       } finally { clearTimeout(timer); }
     } else {
       const NOTE = 'Your previous reply could not be parsed. Reply again with ONLY one valid JSON object. Escape every double quote inside a string as \\" and write line breaks inside strings as \\n. No text before or after the JSON.';
-      let r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
+      let r = await callClaude(content, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : (img && img.media_type === 'application/pdf') ? { maxTokens: 16000, timeout: 175000 } : {});
       let data = await r.json().catch(() => ({}));
       if (r.ok && data.stop_reason !== 'max_tokens' && !parseModelJson((data.content || []).map(c => c.text || '').join(''))) {
         console.error('Unreadable AI reply, retrying once:', (data.content || []).map(c => c.text || '').join('').slice(0, 200));
         const again = Array.isArray(content) ? content.concat([{ type: 'text', text: NOTE }]) : content + '\n\n' + NOTE;
-        r = await callClaude(again, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : {});
+        r = await callClaude(again, mode === 'plan' ? { maxTokens: 14000, timeout: 175000 } : (img && img.media_type === 'application/pdf') ? { maxTokens: 16000, timeout: 175000 } : {});
         data = await r.json().catch(() => ({}));
       }
       if (!r.ok) {

@@ -1142,7 +1142,7 @@ async function readDocx(file) {
 }
 
 // ── SAME-LAYOUT EXPORT (keeps the original document's look; prices are always removed) ──
-let srcFile = null;
+let srcFile = null, docPdf = null;
 const MONEY_RX = /(?:[$€£₹]\s?|\b(?:USD|AED|PKR|EUR|GBP|INR|Rs\.?)\s?)\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|AED|PKR|EUR|GBP|INR|dollars?|dirhams?|rupees?)\b|\b\d[\d,]*(?:\.\d+)?\s?(?:\/|per\s)\s?(?:hr|hour|day|week|month|mo|year|yr|project|word|page)\b/gi;
 const PRICE_KEY = /(?:\b(?:price|prices|pricing|cost|costs|fee|fees|rate|rates|budget|total|subtotal|amount|payment|payments|invoice|quote|quotation|salary|compensation|retainer|deposit|milestone|payout|charges?|billing|usd|aed|pkr|eur|gbp)\b|[$€£₹])/i;
 const NUM_RX = /[$€£₹]?(?:\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d{3,})/g;
@@ -1166,6 +1166,8 @@ function hideList() {
   const set = new Set(((currentOutput && currentOutput.redacted_items) || []).map(r=>r.original).filter(x=>x && x.trim().length>=2));
   const c = selectedClient(); if (c) (c.terms||[]).forEach(x=>{ if (x && x.length>=2) set.add(x); });
   priceStrings(lastSource||'').forEach(x=>{ if (x.length>=2) set.add(x); });
+  // product/brand names built on the client name (QanaFlow -> QanaYard): hide every word that starts with the same stem
+  const src = lastSource||''; [...set].forEach(t=>{ if (/^[A-Z][A-Za-z]{5,}$/.test(t)) { const st=t.slice(0,4); (src.match(new RegExp('\\b'+st+'[A-Za-z]*','gi'))||[]).forEach(w=>{ if (w.length>=5) set.add(w); }); } });
   return [...set].sort((a,b)=>b.length-a.length);
 }
 const GENERIC = { client_name:'the client', client:'the client', company:'their company', organization:'their company', project_name:'the project', project:'the project', location:'their location', address:'their location' };
@@ -1264,7 +1266,7 @@ async function redactPdf(file, list) {
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; const rx = wsRx(list);
   const { jsPDF } = window.jspdf; let out = null, total = 0;
   for (let pn=1; pn<=pdf.numPages; pn++) {
-    const page = await pdf.getPage(pn), v1 = page.getViewport({ scale:1 }), S = 1.6, vp = page.getViewport({ scale:S });
+    const page = await pdf.getPage(pn), v1 = page.getViewport({ scale:1 }), S = (v1.width*v1.height>1500000?2.4:3.2), vp = page.getViewport({ scale:S });
     const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height; const ctx = cv.getContext('2d');
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
     const tc = await page.getTextContent(); const offs=[]; let full='';
@@ -1284,6 +1286,15 @@ async function redactPdf(file, list) {
     const bgOf = (x1,y1,x2,y2) => { const W=cv.width,H=cv.height, my=Math.max(0,Math.min(H-1,Math.round((y1+y2)/2))), pts=[[x1-5,my],[x2+5,my],[x1,y1-4],[x1,y2+4]]; const cols=[];
       pts.forEach(([px,py])=>{ if (px<0||py<0||px>=W||py>=H) return; const d=pc.getImageData(Math.round(px),Math.round(py),1,1).data; cols.push([d[0],d[1],d[2]]); });
       if (!cols.length) return '#fff'; const key=c=>c.map(v=>v>>3).join(','); const cnt={}; cols.forEach(c=>{ const k=key(c); cnt[k]=(cnt[k]||0)+1; }); const best=cols.sort((a,b)=>cnt[key(b)]-cnt[key(a)])[0]; return `rgb(${best[0]},${best[1]},${best[2]})`; };
+    // logos: small pictures in the header or footer band are painted over
+    try { const ol = await page.getOperatorList(), O = pdfjsLib.OPS; let ctm=[1,0,0,1,0,0]; const st=[]; const mul=(a,b)=>[a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]];
+      ol.fnArray.forEach((fn,i)=>{ const a=ol.argsArray[i];
+        if (fn===O.save) st.push(ctm.slice()); else if (fn===O.restore) ctm=st.pop()||ctm; else if (fn===O.transform) ctm=mul(a,ctm);
+        else if (fn===O.paintImageXObject || fn===O.paintInlineImageXObject || fn===O.paintImageMaskXObject) {
+          const x=ctm[4], y=ctm[5], w=Math.abs(ctm[0])+Math.abs(ctm[2]), h=Math.abs(ctm[1])+Math.abs(ctm[3]), top=v1.height-(y+h);
+          if (w*h > v1.width*v1.height*0.12 || w<8 || h<8) return; if (!(top < v1.height*0.2 || top+h > v1.height*0.92)) return;
+          const [q1,r1,q2,r2]=vp.convertToViewportRectangle([x-3, y-3, x+w+3, y+h+3]);
+          const bx=Math.min(q1,q2), by=Math.min(r1,r2), bw=Math.abs(q2-q1), bh=Math.abs(r2-r1); ctx.fillStyle=bgOf(bx,by,bx+bw,by+bh); ctx.fillRect(bx,by,bw,bh); total++; } }); } catch(e) { console.warn('logo scan', e); }
     total += ranges.length; ctx.fillStyle='#fff';
     ranges.forEach(([s,e])=>{
       tc.items.forEach((it,i)=>{ const a=offs[i], b=a+it.str.length; if (!it.str.length || b<=s || a>=e) return;
@@ -1305,7 +1316,7 @@ async function redactPdf(file, list) {
     const orient = v1.width > v1.height ? 'l' : 'p';
     if (!out) out = new jsPDF({ orientation: orient, unit:'pt', format:[v1.width, v1.height], compress:true });
     else out.addPage([v1.width, v1.height], orient);
-    out.addImage(cv.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, v1.width, v1.height);
+    out.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, v1.width, v1.height);
   }
   out.save(file.name.replace(/\.pdf$/i,'') + '-redacted.pdf');
   toast(total ? `Done: pricing and hours erased (${total}). Gaps were closed where possible. A PDF can't fully reflow, so check the pages once.` : 'No matches found on the pages. Use the text download instead.', 8000);
@@ -1326,6 +1337,8 @@ async function loadDocFile(file) {
     const MAX = 70000, cut = t.length > MAX;
     if (cut) t = t.slice(0, MAX);
     removeImage(); document.getElementById('msg-input').value = t; srcFile = /\.(pdf|docx)$/i.test(n) ? file : null; scan();
+    docPdf = null;
+    if (n.endsWith('.pdf') && file.size <= 5*1024*1024 && t.length <= 30000) { try { const b64 = await new Promise((ok,no)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]); r.onerror=no; r.readAsDataURL(file); }); docPdf = { data:b64, text:t }; } catch(e) {} }
     const np = t.length > 11500 ? splitParts(t).length : 1;
     toast(cut ? 'This file is very long, so only the first 70,000 characters were loaded. Run the rest separately.' : np > 1 ? `Long file loaded (${t.length.toLocaleString()} characters). It will be cleaned in ${np} parts. Review it, then press Declassify.` : 'File loaded. Review it, then press Declassify.', cut || np > 1 ? 9000 : 3500);
   } catch (e) { console.error(e); toast(e.message || 'Could not read that file', 8000); }
@@ -1569,6 +1582,8 @@ async function runAgent(opts) {
     if (!msg) { toast("Paste the freelancer's message first"); return; }
     payload.text = msg; payload.clientName = document.getElementById('reply-name').value.trim(); payload.tone = document.getElementById('reply-tone').value; payload.clientTerms = []; payload.clientId = '';
     lastSource = msg;
+  } else if (mode==='msg' && docPdf && msg === docPdf.text && !imageBase64) {
+    lastSource = msg; payload.image = { media_type:'application/pdf', data: docPdf.data };
   } else if (imageBase64 && !opts.reuse) {
     lastSource = ''; payload.image = { media_type: imageMediaType, data: imageBase64 };
   } else if (opts.reuse && lastSource) {
@@ -1587,7 +1602,7 @@ async function runAgent(opts) {
     const parts = (mode!=='reply' && payload.text && payload.text.length > 11500) ? splitParts(payload.text) : null;
     if (parts && parts.length > 8) { toast('That text is too long (over about 70,000 characters). Split it and run the parts separately.', 8000); return; }
     if (parts && parts.length > 1) { parsed = await runParts(payload, parts, lab); if (!parsed) return; }
-    else { const data = await postDeclassify(payload); if (!data) return; parsed = data.result; }
+    else { const data = await postDeclassify(payload); if (!data) { if (payload.image && docPdf && payload.image.media_type==='application/pdf') { toast('Reading the PDF directly failed, so the text route is used instead.', 6000); docPdf = null; await runAgent(opts); } return; } parsed = data.result; }
     parsed._mode = mode;
     if (mode!=='reply' && !parsed.declassified_message && lastSource) {
       let t = lastSource;

@@ -954,4 +954,6 @@ app.listen(PORT, () => {
   if (!ANTHROPIC_API_KEY) console.warn('WARNING: ANTHROPIC_API_KEY is not set');
   if (!SB_ON && USERS.size === 0) console.warn('WARNING: neither Supabase nor APP_USERS is set, so nobody can sign in');
   if (SB_ON) console.log('Sign-in: Supabase accounts');
+  
 });
+

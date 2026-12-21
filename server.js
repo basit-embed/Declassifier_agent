@@ -949,11 +949,76 @@ app.use((err, req, res, next) => {
   return fail(res, 500, 'Server error.');
 });
 
+
+// ── REBUILD: the AI reads the original PDF and writes a clean copy of the same design as HTML ──
+function strictLine(on) { return on ? POACH_RULES : ''; }
+const REBUILD_SYSTEM = 'You rebuild documents. You receive a PDF and write a clean copy of it as one self-contained HTML file with the same design. Reply with ONLY the HTML, starting with <!DOCTYPE html>. No markdown fences, no commentary.';
+function sanitizeHtml(h, terms) {
+  let t = String(h || '').replace(/^\s*```(?:html)?\s*/i, '').replace(/```\s*$/, '');
+  const i = t.search(/<!DOCTYPE|<html/i); if (i > 0) t = t.slice(i);
+  t = t.replace(/<(script|iframe|object|embed)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<\/?(script|iframe|object|embed)\b[^>]*>/gi, '').replace(/<(link|meta\s+http-equiv)\b[^>]*>/gi, '')
+       .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+       .replace(/\s(?:src|href)\s*=\s*("\s*(?:https?:)?\/\/[^"]*"|'\s*(?:https?:)?\/\/[^']*')/gi, '')
+       .replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, 'none')
+       .replace(/@import[^;]*;/gi, '');
+  (terms || []).sort((a, b) => b.length - a.length).forEach(w => { if (w.length >= 3) t = t.replace(new RegExp('(?<![<\\w/="\'-])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'gi'), ''); });
+  return t;
+}
+app.post('/api/rebuild', requireAuth, express.json({ limit: '8mb' }), async (req, res) => {
+  if (!ANTHROPIC_API_KEY) return fail(res, 500, 'ANTHROPIC_API_KEY is not set on the server');
+  const b = req.body || {}, img = b.image && typeof b.image === 'object' ? b.image : null;
+  if (!img || img.media_type !== 'application/pdf' || typeof img.data !== 'string' || !img.data || img.data.length > MAX_IMAGE_B64 || /[^A-Za-z0-9+/=\s]/.test(img.data.slice(0, 2000))) return fail(res, 400, 'Send a PDF under 5 MB.');
+  const u = userLimit(req.user); if (!u.ok) return fail(res, 429, `Hourly limit reached. You can run more in ${Math.ceil(u.retryAfter / 60)} minutes.`);
+  const ip = ipLimit(req.ip); if (!ip.ok) return fail(res, 429, 'Too many requests from this network. Please wait and try again.');
+  const tags = Array.isArray(b.tags) ? b.tags.filter(t => TAG_KEYS.includes(t)) : [];
+  const terms = [...new Set((Array.isArray(b.terms) ? b.terms : []).filter(x => typeof x === 'string').map(x => x.trim().slice(0, 100)).filter(x => x.length >= 2))].slice(0, 80);
+  const custom = typeof b.custom === 'string' ? b.custom.trim().slice(0, MAX_NOTE) : '';
+  const prompt = `Rebuild the attached PDF as ONE self-contained HTML document that looks like the original (same page size, colours, fonts, header band, headings, numbering, boxes, tables, bullet style, footer), with everything that identifies the client removed.
+REMOVE COMPLETELY, leaving no gap, placeholder or note: the client's logo and wordmark (draw nothing in its place), the client's company, brand and product names and anything built on them (for example if the client is "AcmeFlow" then "AcmeYard" is also theirs: use a plain generic name such as "the device" or "the platform"), names of people, emails, phones, addresses, websites, and "prepared by" lines naming the client (leave the label out or write "Client"). Also remove: ${tags.length ? tags.join(', ') : 'all prices, payments and budgets'}.${strictLine(b.strict)}${termsLine(terms)}${custom ? '\nAlso remove: ' + custom : ''}
+Keep all other content word for word: technical details, tables, lists, versions and statuses. Write "the client" naturally where a sentence needs a subject. Do not summarise or shorten anything. Do not mention that anything was removed.
+${HOURS_RULE}
+${TIME_RULE}
+LAYOUT RULES: the HTML has a <style> block in the head and no scripts and no external files of any kind (no web fonts, no remote images, no links). Use only system fonts such as Arial or Helvetica. Draw icons and shapes with inline SVG or CSS. Start with: @page { size: Letter; margin: 0 } and body { margin: 0 }. Put each page of the original in <section class="page"> with width 8.5in, height 11in, position relative, overflow hidden, page-break-after always, and add -webkit-print-color-adjust: exact; print-color-adjust: exact so backgrounds print. Keep the same number of pages as the original.`;
+  const content = [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }];
+  const ac = new AbortController(); let gone = false;
+  res.on('close', () => { if (!res.writableEnded) { gone = true; ac.abort(); } });
+  const timer = setTimeout(() => ac.abort(), 290000);
+  try {
+    const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 30000, system: REBUILD_SYSTEM, stream: true, messages: [{ role: 'user', content }] }), signal: ac.signal });
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({})); console.error('Anthropic error', r.status, JSON.stringify(data));
+      if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');
+      return fail(res, 502, `AI service error (${r.status}): ${(data && data.error && data.error.message) || 'unknown error'}`);
+    }
+    res.status(200).setHeader('Content-Type', 'application/x-ndjson'); res.setHeader('X-Accel-Buffering', 'no'); res.flushHeaders && res.flushHeaders();
+    const dec = new TextDecoder(); let buf = '', raw = '', stop = '', last = 0;
+    for await (const chunk of r.body) {
+      buf += dec.decode(chunk, { stream: true }); let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!line.startsWith('data:')) continue;
+        let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+        if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') raw += ev.delta.text || '';
+        else if (ev.type === 'message_delta' && ev.delta && ev.delta.stop_reason) stop = ev.delta.stop_reason;
+        else if (ev.type === 'error') throw new Error((ev.error && ev.error.message) || 'stream error');
+      }
+      if (Date.now() - last > 1500) { last = Date.now(); res.write(JSON.stringify({ p: { chars: raw.length, pages: (raw.match(/class="page"/g) || []).length } }) + '\n'); }
+    }
+    if (gone) return;
+    if (stop === 'max_tokens') { res.write(JSON.stringify({ error: 'The document is too long to rebuild in one go. Use the same-layout file or a shorter PDF.' }) + '\n'); return res.end(); }
+    const html = sanitizeHtml(raw, terms);
+    if (!/<section|<body|<div/i.test(html)) { res.write(JSON.stringify({ error: 'The AI did not return a readable document. Please try again.' }) + '\n'); return res.end(); }
+    res.write(JSON.stringify({ html }) + '\n'); res.end();
+  } catch (e) {
+    console.error('rebuild failed', e && e.message);
+    const msg = e && e.name === 'AbortError' ? 'This took too long. Try again, or use a shorter PDF.' : 'Could not rebuild the document: ' + (e && e.message || 'error');
+    if (res.headersSent) { try { res.write(JSON.stringify({ error: msg }) + '\n'); res.end(); } catch (x) {} } else fail(res, 502, msg);
+  } finally { clearTimeout(timer); }
+});
+
 app.listen(PORT, () => {
   console.log(`ClearPass server running on port ${PORT}`);
   if (!ANTHROPIC_API_KEY) console.warn('WARNING: ANTHROPIC_API_KEY is not set');
   if (!SB_ON && USERS.size === 0) console.warn('WARNING: neither Supabase nor APP_USERS is set, so nobody can sign in');
   if (SB_ON) console.log('Sign-in: Supabase accounts');
-  
 });
-

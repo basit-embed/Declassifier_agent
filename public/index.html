@@ -580,6 +580,7 @@
           <button class="action-btn" onclick="downloadTxt()">.txt</button>
           <button class="action-btn" onclick="downloadPdf()">PDF</button>
           <button class="action-btn" onclick="downloadWord()">Word</button>
+          <button class="action-btn copy-primary" id="rebuild-btn" style="display:none" onclick="rebuildPdf()" title="The AI rebuilds your PDF as a clean copy in the same design: no logo, no client names">Rebuild clean PDF</button>
           <button class="action-btn copy-primary" id="orig-btn" style="display:none" onclick="downloadOriginal()" title="Same look as your file, with pricing and sensitive items removed">Same-layout file</button>
           <button class="action-btn" id="review-btn" onclick="toggleReview()">Review details</button>
         </div>
@@ -1131,8 +1132,8 @@ async function readPdf(file) {
   await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let out = '';
-  for (let i=1;i<=pdf.numPages;i++) { const c=await (await pdf.getPage(i)).getTextContent(); let line='', y=null;
-    c.items.forEach(it=>{ const ny=it.transform[5]; if (y!==null && Math.abs(ny-y)>3) { out+=line.trim()+'\n'; line=''; } line+=it.str+(it.hasEOL?'\n':' '); y=ny; });
+  for (let i=1;i<=pdf.numPages;i++) { const c=await (await pdf.getPage(i)).getTextContent(); let line='', y=null, pe=null;
+    c.items.forEach(it=>{ const ny=it.transform[5]; if (y!==null && Math.abs(ny-y)>3) { out+=line.trim()+'\n'; line=''; pe=null; } const gap = pe===null ? 99 : it.transform[4]-pe; if (gap > 0.15*(it.height||10) && !/\s$/.test(line)) line+=' '; line+=it.str+(it.hasEOL?'\n':''); pe=it.transform[4]+(it.width||0); y=ny; });
     out+=line.trim()+'\n\n'; }
   return out.replace(/\n{3,}/g,'\n\n').trim();
 }
@@ -1321,6 +1322,38 @@ async function redactPdf(file, list) {
   out.save(file.name.replace(/\.pdf$/i,'') + '-redacted.pdf');
   toast(total ? `Done: pricing and hours erased (${total}). Gaps were closed where possible. A PDF can't fully reflow, so check the pages once.` : 'No matches found on the pages. Use the text download instead.', 8000);
 }
+
+// ── REBUILD CLEAN PDF: the AI rewrites the original PDF as a clean copy in the same design ──
+async function rebuildPdf() {
+  if (!docPdf) { toast('Load a PDF first'); return; }
+  const btn = document.getElementById('rebuild-btn'), prev = btn.textContent; btn.disabled = true;
+  const list = hideList(), tags = getActiveTags();
+  let html = '', ac = new AbortController(); const t0 = Date.now();
+  try {
+    toast('Rebuilding the PDF. This takes one to three minutes. Keep this tab open.', 15000);
+    const res = await api('/api/rebuild', { method:'POST', headers:jsonHdr, signal: ac.signal, body: JSON.stringify({ image:{ media_type:'application/pdf', data: docPdf.data }, tags, terms: list.slice(0,80), custom: document.getElementById('custom-rules').value.trim(), strict: document.getElementById('strict-on').checked }) });
+    if (res.status === 401) { sessionExpired(); return; }
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('ndjson')) { const d = await res.json().catch(()=>({})); toast((d.error && d.error.message) || 'Could not rebuild the document', 9000); return; }
+    const rd = res.body.getReader(), dec = new TextDecoder(); let buf = '', err = '';
+    for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream:true }); let i;
+      while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0,i).trim(); buf = buf.slice(i+1); if (!line) continue; let ev; try { ev = JSON.parse(line); } catch(e) { continue; }
+        if (ev.p) btn.textContent = 'Rebuilding… page ' + Math.max(1, ev.p.pages) + ' (' + Math.round((Date.now()-t0)/1000) + 's)';
+        else if (ev.html) html = ev.html; else if (ev.error) err = ev.error; } }
+    if (err || !html) { toast(err || 'No document came back. Please try again.', 9000); return; }
+    openRebuildPreview(html);
+  } catch (e) { console.error(e); toast('Could not rebuild the document: ' + (e.message||e), 9000); }
+  finally { btn.disabled = false; btn.textContent = prev; }
+}
+function openRebuildPreview(html) {
+  const old = document.getElementById('rb-modal'); if (old) old.remove();
+  const m = document.createElement('div'); m.id = 'rb-modal'; m.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(5,8,15,.86);display:flex;flex-direction:column;align-items:center;padding:14px;gap:10px';
+  m.innerHTML = '<div style="display:flex;gap:8px;align-items:center;color:#e6e9f0;font:14px system-ui;flex-wrap:wrap;justify-content:center"><b>Clean copy</b><span style="opacity:.7">Check every page, then save it as a PDF (choose "Save as PDF" as the printer).</span><button class="action-btn copy-primary" id="rb-print">Save as PDF</button><button class="action-btn" id="rb-html">Download HTML</button><button class="action-btn" id="rb-close">Close</button></div><iframe id="rb-frame" sandbox="allow-same-origin allow-modals" style="flex:1;width:min(900px,100%);background:#fff;border:0;border-radius:8px"></iframe>';
+  document.body.appendChild(m); const fr = document.getElementById('rb-frame'); fr.srcdoc = html;
+  document.getElementById('rb-close').onclick = () => m.remove();
+  document.getElementById('rb-print').onclick = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch(e) { toast('Could not open the print window. Use Download HTML and print it from your browser.', 8000); } };
+  document.getElementById('rb-html').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type:'text/html' })); a.download = ((srcFile && srcFile.name || 'document').replace(/\.[^.]+$/,'')) + '-clean.html'; a.click(); };
+}
 async function loadDocFile(file) {
   srcFile = null;
   if (file.size > 15*1024*1024) { toast('That file is over 15 MB'); return; }
@@ -1339,8 +1372,9 @@ async function loadDocFile(file) {
     removeImage(); document.getElementById('msg-input').value = t; srcFile = /\.(pdf|docx)$/i.test(n) ? file : null; scan();
     docPdf = null;
     if (n.endsWith('.pdf') && file.size <= 5*1024*1024 && t.length <= 30000) { try { const b64 = await new Promise((ok,no)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]); r.onerror=no; r.readAsDataURL(file); }); docPdf = { data:b64, text:t }; } catch(e) {} }
+    const why = !n.endsWith('.pdf') ? '' : docPdf ? ' The PDF itself will be sent to the AI as the original file (the text above is only for highlighting).' : file.size > 5*1024*1024 ? ' This PDF is over 5 MB, so its text is sent instead.' : t.length > 30000 ? ' This PDF is long, so its text is sent in parts instead of the original file.' : '';
     const np = t.length > 11500 ? splitParts(t).length : 1;
-    toast(cut ? 'This file is very long, so only the first 70,000 characters were loaded. Run the rest separately.' : np > 1 ? `Long file loaded (${t.length.toLocaleString()} characters). It will be cleaned in ${np} parts. Review it, then press Declassify.` : 'File loaded. Review it, then press Declassify.', cut || np > 1 ? 9000 : 3500);
+    toast(cut ? 'This file is very long, so only the first 70,000 characters were loaded. Run the rest separately.' : np > 1 ? `Long file loaded (${t.length.toLocaleString()} characters). It will be cleaned in ${np} parts. Review it, then press Declassify.` + why : 'File loaded. Review it, then press Declassify.' + why, cut || np > 1 || why ? 9000 : 3500);
   } catch (e) { console.error(e); toast(e.message || 'Could not read that file', 8000); }
 }
 function loadAnyFile(f) { if (!f) return; if (/^image\//.test(f.type)) loadImageFile(f); else if (/\.(pdf|docx|txt|md|csv)$/i.test(f.name)) loadDocFile(f); else toast('Use a PDF, Word (.docx), text file or screenshot'); }
@@ -2014,6 +2048,7 @@ function renderOutput(d) {
   renderPlanSecs(); document.getElementById('plan-box').style.display = (reply || !lastSource) ? 'none' : ''; document.getElementById('plan-out').classList.remove('show'); planText=''; planObj=null; pcReset();
   document.getElementById('review-btn').style.display = (reply || !lastSource) ? 'none' : '';
   document.getElementById('orig-btn').style.display = (!reply && srcFile && document.getElementById('msg-input').value.trim() ? '' : 'none');
+  document.getElementById('rebuild-btn').style.display = (!reply && docPdf && document.getElementById('msg-input').value.trim()===docPdf.text ? '' : 'none');
   document.getElementById('more-details').style.display = reply ? 'none' : '';
   if (reply) { document.getElementById('sensitivity-badge').className='status-badge status-low'; document.getElementById('sensitivity-badge').textContent='Reply draft'; document.getElementById('redact-count').textContent=''; document.getElementById('clean-label').textContent='✅ Reply for your client'; document.getElementById('leak-box').style.display='none'; document.getElementById('risk-box').style.display='none'; document.getElementById('ask-box').style.display='none'; }
   document.getElementById('output-wrap').classList.add('show');
@@ -2157,4 +2192,3 @@ initAuth();
 </script>
 </body>
 </html>
-

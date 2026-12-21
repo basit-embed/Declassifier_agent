@@ -1330,7 +1330,7 @@ async function rebuildPdf() {
   const list = hideList(), tags = getActiveTags();
   let html = '', ac = new AbortController(); const t0 = Date.now();
   try {
-    toast('Rebuilding the PDF. This takes one to three minutes. Keep this tab open.', 15000);
+    toast('Rebuilding the PDF. This takes one to six minutes. Keep this tab open.', 15000);
     const res = await api('/api/rebuild', { method:'POST', headers:jsonHdr, signal: ac.signal, body: JSON.stringify({ image:{ media_type:'application/pdf', data: docPdf.data }, tags, terms: list.slice(0,80), custom: document.getElementById('custom-rules').value.trim(), strict: document.getElementById('strict-on').checked }) });
     if (res.status === 401) { sessionExpired(); return; }
     const ct = res.headers.get('content-type') || '';

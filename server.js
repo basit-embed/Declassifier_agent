@@ -961,7 +961,7 @@ function sanitizeHtml(h, terms) {
        .replace(/\s(?:src|href)\s*=\s*("\s*(?:https?:)?\/\/[^"]*"|'\s*(?:https?:)?\/\/[^']*')/gi, '')
        .replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, 'none')
        .replace(/@import[^;]*;/gi, '');
-  (terms || []).sort((a, b) => b.length - a.length).forEach(w => { if (w.length >= 3) t = t.replace(new RegExp('(?<![<\\w/="\'-])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'gi'), ''); });
+  (terms || []).sort((a, b) => b.length - a.length).forEach(w => { if (w.length >= 4 && (w.match(/[A-Za-z]/g) || []).length >= 3) t = t.replace(new RegExp('(?<![<\\w/="\'-])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'gi'), ''); });
   return t;
 }
 app.post('/api/rebuild', requireAuth, express.json({ limit: '8mb' }), async (req, res) => {
@@ -974,18 +974,21 @@ app.post('/api/rebuild', requireAuth, express.json({ limit: '8mb' }), async (req
   const terms = [...new Set((Array.isArray(b.terms) ? b.terms : []).filter(x => typeof x === 'string').map(x => x.trim().slice(0, 100)).filter(x => x.length >= 2))].slice(0, 80);
   const custom = typeof b.custom === 'string' ? b.custom.trim().slice(0, MAX_NOTE) : '';
   const prompt = `Rebuild the attached PDF as ONE self-contained HTML document that looks like the original (same page size, colours, fonts, header band, headings, numbering, boxes, tables, bullet style, footer), with everything that identifies the client removed.
+WHO IS THE CLIENT: the organisation that owns or wrote the document (its logo, its "Prepared by" line, its platform or product). The organisation the document is prepared FOR is the reader's own team: keep that name exactly as written, and keep the names of the reader's team members.
+NEVER invent a replacement name, brand, logo or wordmark. Where the client's logo or wordmark was, draw NOTHING: no icon, no text, no placeholder, and no word that resembles the original name. Never use a name taken or altered from the client's name anywhere (not in headers, not in signature blocks, not in footers). Where a sentence needs it, write "the client" or "the platform".
+Codes, prefixes and IDs built from the client's name or initials (for example QI-000123 from "QanaInspect") get a neutral prefix instead (for example TAG-000123), the same way everywhere.
 REMOVE COMPLETELY, leaving no gap, placeholder or note: the client's logo and wordmark (draw nothing in its place), the client's company, brand and product names and anything built on them (for example if the client is "AcmeFlow" then "AcmeYard" is also theirs: use a plain generic name such as "the device" or "the platform"), names of people, emails, phones, addresses, websites, and "prepared by" lines naming the client (leave the label out or write "Client"). Also remove: ${tags.length ? tags.join(', ') : 'all prices, payments and budgets'}.${strictLine(b.strict)}${termsLine(terms)}${custom ? '\nAlso remove: ' + custom : ''}
 Keep all other content word for word: technical details, tables, lists, versions and statuses. Write "the client" naturally where a sentence needs a subject. Do not summarise or shorten anything. Do not mention that anything was removed.
 ${HOURS_RULE}
 ${TIME_RULE}
-LAYOUT RULES: the HTML has a <style> block in the head and no scripts and no external files of any kind (no web fonts, no remote images, no links). Use only system fonts such as Arial or Helvetica. Draw icons and shapes with inline SVG or CSS. Start with: @page { size: Letter; margin: 0 } and body { margin: 0 }. Put each page of the original in <section class="page"> with width 8.5in, height 11in, position relative, overflow hidden, page-break-after always, and add -webkit-print-color-adjust: exact; print-color-adjust: exact so backgrounds print. Keep the same number of pages as the original.`;
+LAYOUT RULES: the HTML has a <style> block in the head and no scripts and no external files of any kind (no web fonts, no remote images, no links). Use only system fonts such as Arial or Helvetica. Draw icons and shapes with inline SVG or CSS. Start with: @page { size: Letter; margin: 0 } and body { margin: 0 }. Put each page of the original in <section class="page"> with width 8.5in, height 11in, position relative, overflow hidden, page-break-after always, and add -webkit-print-color-adjust: exact; print-color-adjust: exact so backgrounds print. Keep the same number of pages as the original. Write compact CSS (shared classes, no repeated inline styles) so the file stays short.`;
   const content = [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }];
   const ac = new AbortController(); let gone = false;
   res.on('close', () => { if (!res.writableEnded) { gone = true; ac.abort(); } });
-  const timer = setTimeout(() => ac.abort(), 290000);
+  const timer = setTimeout(() => ac.abort(), 600000);
   try {
     const r = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: MODEL, max_tokens: 30000, system: REBUILD_SYSTEM, stream: true, messages: [{ role: 'user', content }] }), signal: ac.signal });
+      body: JSON.stringify({ model: MODEL, max_tokens: 40000, system: REBUILD_SYSTEM, stream: true, messages: [{ role: 'user', content }] }), signal: ac.signal });
     if (!r.ok) {
       const data = await r.json().catch(() => ({})); console.error('Anthropic error', r.status, JSON.stringify(data));
       if (r.status === 429 || r.status === 529) return fail(res, 503, 'The AI service is busy. Please try again in a moment.');

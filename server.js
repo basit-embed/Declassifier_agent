@@ -160,7 +160,7 @@ async function loadTeam(token, uid, full) {
   const t = { id: row.team.id, name: row.team.name, rules: row.team.rules || '', role: row.role };
   if (!full) return t;
   const [cl, mem, sec] = await Promise.all([
-    sb(`/rest/v1/clients?select=id,label,terms&team_id=eq.${t.id}&order=created_at.asc`, token),
+    sb(`/rest/v1/clients?select=*&team_id=eq.${t.id}&order=created_at.asc`, token),
     sb(`/rest/v1/members?select=user_id,email,role&team_id=eq.${t.id}&order=created_at.asc`, token),
     t.role === 'owner' ? sb(`/rest/v1/team_secrets?select=invite_code&team_id=eq.${t.id}`, token) : Promise.resolve(null),
   ]);
@@ -474,8 +474,10 @@ function scrubTerms(result, terms) {
 
 const HOURS_RULE = `HOURS RULE: remove every mention of working hours and time-in-hours: hour or effort estimates (for example "40 hours", "10 hrs a week", "2 hours per day"), working hours, office hours, availability windows, hourly commitments and hour counts. Remove the whole clause so the text still reads naturally.`;
 const TIME_RULE = `TIMELINE RULE: also remove every timeline detail: deadlines, due dates, delivery or launch dates, schedules, milestones with dates, durations (for example "in 6 weeks", "by March 5", "within 2 months", "ASAP", "end of Q2") and any sentence about when something must be finished. Remove the whole clause so the text still reads naturally. Keep the tasks themselves.`;
+function cleanCodename(x) { return typeof x === 'string' ? x.replace(/[^\p{L}\p{N} \-]/gu, '').trim().slice(0, 30) : ''; }
 function buildPrompt(o) {
   let p = buildPromptBase(o);
+  if (o.codename && o.mode !== 'reply') p += `\n\nCODENAME RULE: this client is known to the team only by the codename "${o.codename}". Wherever the text refers to the client or their company, write "${o.codename}" (for example "${o.codename}'s platform") instead of "the client". Use the codename as a plain name. Never explain it, never mention that it is a codename, and never combine it with any real name.`;
   if (o.mode === 'msg' || o.mode === 'brief') p += '\n\n' + TIME_RULE;
   const keep = o.mode === 'reply' || (o.mode === 'plan' && o.audience === 'client' && (o.sections || []).includes('costing'));
   return keep ? p : p + '\n\n' + HOURS_RULE;
@@ -639,7 +641,8 @@ function teamRoutes() {
   const cleanClient = body => {
     const label = String((body && body.label) || '').trim().slice(0, 60);
     const terms = [...new Set((Array.isArray(body && body.terms) ? body.terms : []).map(x => String(x).trim().slice(0, 100)).filter(Boolean))].slice(0, 60);
-    return { label, terms };
+    const out = { label, terms }; const cn = cleanCodename(body && body.codename); if (cn) out.codename = cn; else if (body && body.codename === '') out.codename = null;
+    return out;
   };
   app.post('/api/clients', requireAuth, json, wrap(async (req, res) => {
     if (!need(req, res)) return;
@@ -805,7 +808,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
   const ip = ipLimit(req.ip);
   if (!ip.ok) return fail(res, 429, 'Too many requests from this network. Please wait and try again.');
 
-  let terms = [], rules = '', teamForLog = null, clientLabel = '';
+  let terms = [], rules = '', teamForLog = null, clientLabel = '', codename = cleanCodename(b.clientCodename);
   if (SB_ON) {
     let team;
     try { team = await loadTeam(req.token, req.user, false); } catch (e) { return fail(res, 502, 'Could not load your team: ' + e.message); }
@@ -814,9 +817,9 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     if (mode !== 'reply') rules = team.rules.slice(0, 2000);
     if (mode !== 'reply' && b.clientId) {
       if (!isUuid(b.clientId)) return fail(res, 400, 'Unknown client.');
-      const c = await sb(`/rest/v1/clients?select=label,terms&id=eq.${b.clientId}&team_id=eq.${team.id}`, req.token);
+      const c = await sb(`/rest/v1/clients?select=*&id=eq.${b.clientId}&team_id=eq.${team.id}`, req.token);
       if (!c.ok || !c.data || !c.data[0]) return fail(res, 400, 'That client was not found in your team.');
-      clientLabel = String(c.data[0].label || '').slice(0, 60);
+      clientLabel = String(c.data[0].label || '').slice(0, 60); codename = cleanCodename(c.data[0].codename);
       terms = (c.data[0].terms || []).filter(t => typeof t === 'string' && t.trim().length >= 2).slice(0, 60);
     }
   } else if (mode !== 'reply' && Array.isArray(b.clientTerms)) {
@@ -833,7 +836,7 @@ app.post('/api/declassify', requireAuth, express.json({ limit: '8mb' }), async (
     if (pj.length > 45000) return fail(res, 400, 'The plan is too long to edit this way.');
     refine = { instruction: ins.replace(/"/g, "'"), plan: pj };
   }
-  const prompt = buildPrompt({ isPdf: !!img && img.media_type === 'application/pdf', mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine, prefs });
+  const prompt = buildPrompt({ codename, isPdf: !!img && img.media_type === 'application/pdf', mode, text, hasImage: !!img, tags, custom, context, terms, clientName, tone, strict: mode === 'msg' && b.strict === true, rules, persona: b.persona === 'hardware' ? 'hardware' : 'software', audience: b.audience === 'client' ? 'client' : 'team', sections: Array.isArray(b.sections) ? b.sections.filter(k => typeof k === 'string').slice(0, 12) : [], currency: CURRENCIES.includes(b.currency) ? b.currency : 'USD', rate: Number.isFinite(Number(b.rate)) && Number(b.rate) > 0 && Number(b.rate) <= 100000 ? Math.round(Number(b.rate) * 100) / 100 : 0, refine, prefs });
   const content = img
     ? [{ type: img.media_type === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: img.media_type, data: img.data.replace(/\s/g, '') } }, { type: 'text', text: prompt }]
     : [{ type: 'text', text: prompt }];
@@ -973,12 +976,13 @@ app.post('/api/rebuild', requireAuth, express.json({ limit: '8mb' }), async (req
   const tags = Array.isArray(b.tags) ? b.tags.filter(t => TAG_KEYS.includes(t)) : [];
   const terms = [...new Set((Array.isArray(b.terms) ? b.terms : []).filter(x => typeof x === 'string').map(x => x.trim().slice(0, 100)).filter(x => x.length >= 2))].slice(0, 80);
   const custom = typeof b.custom === 'string' ? b.custom.trim().slice(0, MAX_NOTE) : '';
+  const cname = cleanCodename(b.codename);
   const prompt = `Rebuild the attached PDF as ONE self-contained HTML document that looks like the original (same page size, colours, fonts, header band, headings, numbering, boxes, tables, bullet style, footer), with everything that identifies the client removed.
 WHO IS THE CLIENT: the organisation that owns or wrote the document (its logo, its "Prepared by" line, its platform or product). The organisation the document is prepared FOR is the reader's own team: keep that name exactly as written, and keep the names of the reader's team members.
 NEVER invent a replacement name, brand, logo or wordmark. Where the client's logo or wordmark was, draw NOTHING: no icon, no text, no placeholder, and no word that resembles the original name. Never use a name taken or altered from the client's name anywhere (not in headers, not in signature blocks, not in footers). Where a sentence needs it, write "the client" or "the platform".
 Codes, prefixes and IDs built from the client's name or initials (for example QI-000123 from "QanaInspect") get a neutral prefix instead (for example TAG-000123), the same way everywhere.
 REMOVE COMPLETELY, leaving no gap, placeholder or note: the client's logo and wordmark (draw nothing in its place), the client's company, brand and product names and anything built on them (for example if the client is "AcmeFlow" then "AcmeYard" is also theirs: use a plain generic name such as "the device" or "the platform"), names of people, emails, phones, addresses, websites, and "prepared by" lines naming the client (leave the label out or write "Client"). Also remove: ${tags.length ? tags.join(', ') : 'all prices, payments and budgets'}.${strictLine(b.strict)}${termsLine(terms)}${custom ? '\nAlso remove: ' + custom : ''}
-Keep all other content word for word: technical details, tables, lists, versions and statuses. Write "the client" naturally where a sentence needs a subject. Do not summarise or shorten anything. Do not mention that anything was removed.
+Keep all other content word for word: technical details, tables, lists, versions and statuses. ${cname ? `Wherever the client is referred to, write the codename "${cname}" (never the real name, never "the client"). ` : ''}Write "the client" naturally where a sentence needs a subject and there is no codename. Do not summarise or shorten anything. Do not mention that anything was removed.
 ${HOURS_RULE}
 ${TIME_RULE}
 LAYOUT RULES: the HTML has a <style> block in the head and no scripts and no external files of any kind (no web fonts, no remote images, no links). Use only system fonts such as Arial or Helvetica. Draw icons and shapes with inline SVG or CSS. Start with: @page { size: Letter; margin: 0 } and body { margin: 0 }. Put each page of the original in <section class="page"> with width 8.5in, height 11in, position relative, overflow hidden, page-break-after always, and add -webkit-print-color-adjust: exact; print-color-adjust: exact so backgrounds print. Keep the same number of pages as the original. Write compact CSS (shared classes, no repeated inline styles) so the file stays short.`;

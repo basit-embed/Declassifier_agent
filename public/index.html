@@ -582,6 +582,7 @@
           <button class="action-btn" onclick="downloadWord()">Word</button>
           <button class="action-btn copy-primary" id="rebuild-btn" style="display:none" onclick="rebuildPdf()" title="The AI rebuilds your PDF as a clean copy in the same design: no logo, no client names">Rebuild clean PDF</button>
           <button class="action-btn copy-primary" id="orig-btn" style="display:none" onclick="downloadOriginal()" title="Same look as your file, with pricing and sensitive items removed">Same-layout file</button>
+          <button class="action-btn" id="handoff-btn" onclick="handoffPack()" title="One clean page for your team: brief, questions, risks and plan">Handoff pack</button>
           <button class="action-btn" id="review-btn" onclick="toggleReview()">Review details</button>
         </div>
       </div>
@@ -600,6 +601,7 @@
         <div class="risk-box" id="risk-box"><b>Check before you send</b><ul id="risk-list"></ul></div>
         <div class="output-section-label" id="clean-label">✅ Ready to send</div>
         <div class="message-box" id="output-clean" style="border-color:rgba(61,186,126,0.3);"></div>
+        <div class="reid" id="learn-box" style="display:none"><div class="reid-top"><div><b id="learn-title">New details found</b><div class="reid-sub" id="learn-sub"></div></div><button class="action-btn copy-primary" id="learn-btn" onclick="learnSave()">Add to vault</button></div><div id="learn-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div></div>
         <div class="reid" id="reid-box">
           <div class="reid-top"><div><b>Could they find the client?</b><div class="reid-sub" id="reid-sub">Tests this clean text like a determined stranger would, using only what is written here.</div></div><button class="action-btn" id="reid-btn" onclick="reidRun()">Run the check</button></div>
           <div class="reid-res" id="reid-res"></div>
@@ -692,6 +694,7 @@
 <div class="vault-editor" id="vault-editor">
   <h3>Saved client</h3>
   <input id="vault-name" placeholder="Label for you only, e.g. Acme project" maxlength="60" />
+  <div style="display:flex;gap:8px;margin:8px 0"><input id="vault-code" placeholder="Codename your team will see, e.g. Project Falcon (optional)" maxlength="30" style="margin:0;flex:1" /><button class="vault-btn" type="button" onclick="vaultSuggest()" title="Pick a random codename">Suggest</button></div>
   <textarea id="vault-terms" placeholder="Everything about this client that must never reach your team, one per line:&#10;Jane Miller&#10;Acme Robotics&#10;AcmeBot&#10;acme-robotics.com&#10;jane@acme-robotics.com" style="min-height:130px"></textarea>
   <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
     <button class="vault-btn" onclick="vaultSave()">Save client</button>
@@ -1323,6 +1326,59 @@ async function redactPdf(file, list) {
   toast(total ? `Done: pricing and hours erased (${total}). Gaps were closed where possible. A PDF can't fully reflow, so check the pages once.` : 'No matches found on the pages. Use the text download instead.', 8000);
 }
 
+
+// ── VAULT LEARNING: offer new client details found in this run ──
+let learnCands = [];
+function learnShow(d) {
+  const box = document.getElementById('learn-box'); box.style.display = 'none'; learnCands = [];
+  if (!d || d._mode === 'reply' || d._mode === 'plan') return;
+  const cur = vaultCurrent(), have = new Set(((cur && cur.terms) || []).map(t=>t.toLowerCase()));
+  const OKC = /name|company|client|contact|email|phone|person|people|product|project|brand|domain|url|website|address|logo|org/i, NOC = /budget|price|cost|date|hour|time|legal|money|amount/i;
+  const found = new Set();
+  (d.redacted_items||[]).forEach(r => { const o = String(r.original||'').trim(); if (o.length>=3 && o.length<=100 && OKC.test(r.category||'') && !NOC.test(r.category||'')) found.add(o); });
+  const src = lastSource || '';
+  [...found].forEach(t => { if (/^[A-Z][A-Za-z]{5,}$/.test(t)) (src.match(new RegExp('\\b'+t.slice(0,4)+'[A-Za-z]*','gi'))||[]).forEach(w => { if (w.length>=5) found.add(w); }); });
+  learnCands = [...found].filter(t => !have.has(t.toLowerCase())).slice(0, 25);
+  if (!learnCands.length) return;
+  document.getElementById('learn-title').textContent = cur ? 'Remember these for ' + (cur.name||cur.label) + '?' : 'Save this client for next time?';
+  document.getElementById('learn-sub').textContent = cur ? 'New client details from this run. Saved ones are removed from every future document, even if the AI misses them.' : 'These look like client details. Save them as a client and every future document is checked against them.';
+  document.getElementById('learn-btn').textContent = cur ? 'Add ticked to vault' : 'Create client';
+  document.getElementById('learn-list').innerHTML = learnCands.map((t,i)=>`<label style="display:inline-flex;gap:5px;align-items:center;background:var(--surface2);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12.5px;cursor:pointer"><input type="checkbox" checked data-i="${i}">${escHtml(t)}</label>`).join('');
+  box.style.display = '';
+}
+async function learnSave() {
+  const picked = [...document.querySelectorAll('#learn-list input:checked')].map(i=>learnCands[+i.dataset.i]).filter(Boolean);
+  if (!picked.length) { toast('Tick at least one'); return; }
+  const cur = vaultCurrent();
+  if (!cur) { vaultEdit(true); document.getElementById('vault-terms').value = picked.join('\n'); toast('Give the client a label and save'); return; }
+  const terms = [...new Set([...(cur.terms||[]), ...picked])].slice(0,60);
+  if (teamMode) {
+    const r = await api('/api/clients/' + encodeURIComponent(cur.id), { method:'PUT', headers:jsonHdr, body: JSON.stringify({ label: cur.label||cur.name, terms }) });
+    const d = await r.json().catch(()=>({})); if (!r.ok) { toast((d.error && d.error.message) || 'Only the team owner can edit clients', 7000); return; }
+    await reloadTeam(); document.getElementById('vault-select').value = cur.id;
+  } else { cur.terms = terms; vaultPersist(); vaultRender(); document.getElementById('vault-select').value = cur.id; }
+  document.getElementById('learn-box').style.display = 'none'; toast(picked.length + ' detail' + (picked.length>1?'s':'') + ' added to the vault');
+}
+
+// ── HANDOFF PACK: one clean page for the team (never contains the originals) ──
+function handoffPack() {
+  const d = currentOutput; if (!d) { toast('Run a document first'); return; }
+  const cur = vaultCurrent(), title = (cur && cur.codename) || (cur && (cur.name||cur.label)) || 'Project';
+  const list = a => a.length ? '<ul>' + a.map(x=>`<li>${escHtml(x)}</li>`).join('') + '</ul>' : '';
+  const asks = (d.questions_for_client||[]).filter(Boolean), risks = (d.residual_risks||[]).filter(Boolean);
+  const clean = escHtml(d.clean_message || d.declassified_message || '').replace(/\n/g,'<br>');
+  const plan = planText ? escHtml(planText).replace(/\n/g,'<br>') : '';
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(title)} handoff</title><style>@page{size:Letter;margin:18mm}body{font:14px/1.55 Arial,Helvetica,sans-serif;color:#17202e;margin:0;padding:28px;max-width:780px;margin:auto}h1{font-size:26px;margin:0 0 4px}.sub{color:#6b7587;font-size:12px;margin-bottom:22px}h2{font-size:15px;margin:22px 0 8px;padding-bottom:4px;border-bottom:2px solid #1d2b45;text-transform:uppercase;letter-spacing:.05em}.box{background:#f3f5f9;border-left:4px solid #3d7bff;padding:10px 14px;border-radius:4px}ul{padding-left:20px}li{margin:3px 0}.chk li{list-style:none;margin-left:-20px}.chk li:before{content:"\\2610  "}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body>
+<h1>${escHtml(title)}: handoff pack</h1><div class="sub">Prepared ${new Date().toLocaleDateString()} · Internal use only · Client details removed</div>
+<h2>Summary</h2><div class="box">${escHtml(d.summary_for_team||'')}</div>
+<h2>Brief</h2><div>${clean}</div>
+${asks.length?'<h2>Open questions</h2><ul class="chk">'+asks.map(x=>`<li>${escHtml(x)}</li>`).join('')+'</ul>':''}
+${risks.length?'<h2>Check before sharing further</h2>'+list(risks):''}
+${plan?'<h2>Development plan</h2><div>'+plan+'</div>':''}
+<h2>Before work starts</h2><ul class="chk"><li>Everyone has read the brief</li><li>Open questions are assigned to one person</li><li>Nobody asks the client for anything directly without the founder</li></ul></body></html>`;
+  openRebuildPreview(html);
+}
+
 // ── REBUILD CLEAN PDF: the AI rewrites the original PDF as a clean copy in the same design ──
 async function rebuildPdf() {
   if (!docPdf) { toast('Load a PDF first'); return; }
@@ -1331,7 +1387,7 @@ async function rebuildPdf() {
   let html = '', ac = new AbortController(); const t0 = Date.now();
   try {
     toast('Rebuilding the PDF. This takes one to six minutes. Keep this tab open.', 15000);
-    const res = await api('/api/rebuild', { method:'POST', headers:jsonHdr, signal: ac.signal, body: JSON.stringify({ image:{ media_type:'application/pdf', data: docPdf.data }, tags, terms: list.slice(0,80), custom: document.getElementById('custom-rules').value.trim(), strict: document.getElementById('strict-on').checked }) });
+    const res = await api('/api/rebuild', { method:'POST', headers:jsonHdr, signal: ac.signal, body: JSON.stringify({ image:{ media_type:'application/pdf', data: docPdf.data }, tags, terms: list.slice(0,80), codename: (vaultCurrent()||{}).codename || '', custom: document.getElementById('custom-rules').value.trim(), strict: document.getElementById('strict-on').checked }) });
     if (res.status === 401) { sessionExpired(); return; }
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('ndjson')) { const d = await res.json().catch(()=>({})); toast((d.error && d.error.message) || 'Could not rebuild the document', 9000); return; }
@@ -1397,6 +1453,9 @@ function vaultRender() {
   if (vault.some(c=>c.id===cur)) sel.value = cur;
   if (typeof scan==='function') scan();
 }
+const CODE_WORDS = ['Falcon','Atlas','Nova','Orion','Summit','Harbor','Cedar','Ember','Lynx','Quartz','Aurora','Beacon','Granite','Willow','Comet','Maple'];
+function vaultSuggest() { const used = new Set(vault.map(c=>c.codename)); const free = CODE_WORDS.filter(w=>!used.has('Project '+w)); const w = (free.length?free:CODE_WORDS)[Math.floor(Math.random()*(free.length||CODE_WORDS.length))]; document.getElementById('vault-code').value = 'Project ' + w; }
+function vaultCurrent() { return vault.find(c=>c.id===document.getElementById('vault-select').value) || null; }
 function vaultSelect() { /* selection is read at run time */ }
 function vaultTerms() {
   if (teamMode) return [];
@@ -1410,6 +1469,7 @@ function vaultEdit(isNew) {
   vaultEditing = c ? c.id : null;
   document.getElementById('vault-name').value = c ? (c.name||c.label) : '';
   document.getElementById('vault-terms').value = c ? c.terms.join('\n') : '';
+  document.getElementById('vault-code').value = c && c.codename ? c.codename : '';
   document.getElementById('vault-del').style.display = c ? 'inline-block' : 'none';
   document.getElementById('vault-editor').style.display = 'block';
 }
@@ -1420,14 +1480,15 @@ async function vaultSave() {
   if (!name) { toast('Give the client a label'); return; }
   if (!terms.length) { toast('Add at least one name or detail to hide'); return; }
   if (teamMode) {
-    const r = await api(vaultEditing ? '/api/clients/' + encodeURIComponent(vaultEditing) : '/api/clients', { method: vaultEditing ? 'PUT' : 'POST', headers: jsonHdr, body: JSON.stringify({ label: name, terms }) });
+    const r = await api(vaultEditing ? '/api/clients/' + encodeURIComponent(vaultEditing) : '/api/clients', { method: vaultEditing ? 'PUT' : 'POST', headers: jsonHdr, body: JSON.stringify({ label: name, terms, codename: document.getElementById('vault-code').value.trim() }) });
     const d = await r.json().catch(()=>({}));
     if (!r.ok) { toast((d.error && d.error.message) || 'Could not save the client', 7000); return; }
     await reloadTeam(); if (d.client) document.getElementById('vault-select').value = d.client.id; vaultClose(); toast('Client saved'); return;
   }
   let id = vaultEditing;
-  if (id) { const c = vault.find(c=>c.id===id); c.name = name; c.terms = terms; }
-  else { id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); vault.push({ id, name, terms }); }
+  const codename = document.getElementById('vault-code').value.trim().slice(0,30);
+  if (id) { const c = vault.find(c=>c.id===id); c.name = name; c.terms = terms; c.codename = codename; }
+  else { id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); vault.push({ id, name, terms, codename }); }
   vaultPersist(); vaultRender(); document.getElementById('vault-select').value = id; vaultClose(); toast('Client saved');
 }
 async function vaultDelete() {
@@ -1608,7 +1669,7 @@ async function runAgent(opts) {
   const payload = { mode, tags: mode==='msg' ? tags : [],
     custom: document.getElementById('custom-rules').value.trim(),
     context: document.getElementById('team-context').value.trim(),
-    clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '',
+    clientTerms: vaultTerms(), clientCodename: (vaultCurrent()||{}).codename || '', clientId: teamMode ? document.getElementById('vault-select').value : '',
     strict: mode==='msg' && document.getElementById('strict-on').checked };
   if (opts.keep && opts.keep.length) payload.keep = opts.keep;
   if (opts.extra && opts.extra.length) payload.extra = opts.extra;
@@ -1751,7 +1812,7 @@ async function runPlan(refine) {
   const payload = { mode:'plan', text:lastSource.slice(0,12000), persona:planOpt.persona, audience:planOpt.aud, tags:[],
     custom: document.getElementById('custom-rules').value.trim(), context: document.getElementById('team-context').value.trim(),
     sections: [...planSecs], currency: document.getElementById('plan-currency').value, rate: parseFloat(document.getElementById('plan-rate').value) || 0,
-    clientTerms: vaultTerms(), clientId: teamMode ? document.getElementById('vault-select').value : '' };
+    clientTerms: vaultTerms(), clientCodename: (vaultCurrent()||{}).codename || '', clientId: teamMode ? document.getElementById('vault-select').value : '' };
   if (!payload.sections.length) { toast('Pick at least one section to include'); btn.disabled=false; lab.textContent='Generate dev plan'; return; }
   payload.stream = true; payload.prefs = profPrefs();
   if (refine) { if (!planObj) { toast('Generate the plan first'); btn.disabled=false; lab.textContent='Generate dev plan'; return; } payload.refine = { instruction: refine, plan: planObj }; payload.sections = [...new Set([...payload.sections.filter(k=>!(planOpt.aud==='team'&&k==='costing')), ...(planObj.sections||[]).map(x=>x.key)])]; } else { pcReset(); }
@@ -2040,6 +2101,7 @@ function renderOutput(d) {
     }</tbody></table>`;
   }
   const reply = d._mode==='reply';
+  learnShow(d); document.getElementById('handoff-btn').style.display = d._mode==='reply' ? 'none' : '';
   setTab('clean'); showCopyWarning(d); reidReset(); document.getElementById('reid-box').style.display = (d._mode==='reply' || d._mode==='plan') ? 'none' : '';
   ['tab-plan','tab-details','tab-review'].forEach(id=>document.getElementById(id).style.display = reply ? 'none' : '');
   document.getElementById('tab-review').style.display = (reply || !lastSource) ? 'none' : '';
